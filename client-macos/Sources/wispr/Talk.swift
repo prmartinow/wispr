@@ -247,7 +247,7 @@ struct TalkPanel: View {
                 .foregroundStyle(LinearGradient(colors: [mint, Color(wispr: 0x5AE4FF), Color(wispr: 0x98AFFF)],
                                                 startPoint: .leading, endPoint: .trailing))
                 .accessibilityHidden(true)
-                Text("WISPR").font(.system(size: 17, weight: .bold)).tracking(1.6)
+                Text("wispr").font(.system(size: 18, weight: .bold))
                 Spacer()
                 if session.active {
                     Label(mic, systemImage: session.muted ? "mic.slash" : "mic.fill")

@@ -1,6 +1,6 @@
 import AppKit
 
-// Generate a native macOS icon set for the dual-mode build from the five WISPR bars.
+// Generate a native macOS icon set for the dual-mode build from the five wispr bars.
 let directory = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
 try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
 for points in [16, 32, 128, 256, 512] {

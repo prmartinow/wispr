@@ -1,6 +1,6 @@
-# WISPR for macOS
+# wispr for macOS
 
-Choose **Dictation** from the menu bar or use the global shortcut. WISPR sends the
+Choose **Dictation** from the menu bar or use the global shortcut. wispr sends the
 recording to your configured [dictation server](../contract/transcribe.md) and pastes
 the transcript into the focused app. The optional build adds **Voice agent…**.
 
@@ -54,7 +54,7 @@ in both directions, muting, closing the window and resuming dictation before use
   live **waveform** while recording → **"transcribing…"** during the wait → brief **"inserted"** / error.
 - **Menu-bar state machine**: `waveform` idle → `mic.fill` (red) recording → `waveform` (yellow)
   transcribing → green check / orange error.
-- **Dock icon** — Click WISPR to reopen Dictation settings when no window is visible.
+- **Dock icon** — Click wispr to reopen Dictation settings when no window is visible.
 - **Dictation settings** — Set the server URL, bearer token, **activation mode**, global **shortcut** (click to
   record a new combo) and **microphone**. Choose **Test connection** to check `/healthz`.
 - **History** window: recent transcripts (persisted), **Copy** or **Paste** (re-insert into the last app).
@@ -66,7 +66,7 @@ in both directions, muting, closing the window and resuming dictation before use
 
 ## Permissions (first run)
 - **Microphone** — prompted on first launch (`NSMicrophoneUsageDescription` in the bundle).
-- **Accessibility** — System Settings ▸ Privacy & Security ▸ Accessibility, enable **WISPR**
+- **Accessibility** — System Settings ▸ Privacy & Security ▸ Accessibility, enable **wispr**
   (needed for the **global hotkey** monitor and to synthesize ⌘V into other apps).
 
 ## Files

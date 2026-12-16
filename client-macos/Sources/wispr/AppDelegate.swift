@@ -165,7 +165,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(NSMenuItem(title: "Dictation settings…", action: #selector(showSettings), keyEquivalent: ","))
         menu.addItem(NSMenuItem(title: "Show log in Finder", action: #selector(revealLog), keyEquivalent: ""))
         menu.addItem(.separator())
-        menu.addItem(NSMenuItem(title: "Quit WISPR", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
+        menu.addItem(NSMenuItem(title: "Quit wispr", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
         statusItem.menu = menu
         updateToggleTitle()
     }
@@ -205,12 +205,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         #if WISPR_TALK && canImport(LiveKit)
         if talk.active {
             let mic = talk.muted ? "mic.slash.fill" : "phone.fill"
-            button.image = NSImage(systemSymbolName: mic, accessibilityDescription: "WISPR · Voice agent")
+            button.image = NSImage(systemSymbolName: mic, accessibilityDescription: "wispr · Voice agent")
             button.contentTintColor = talk.muted ? .systemOrange : .systemMint
             return
         }
         #endif
-        let image = NSImage(systemSymbolName: symbol, accessibilityDescription: "WISPR")
+        let image = NSImage(systemSymbolName: symbol, accessibilityDescription: "wispr")
         image?.isTemplate = (tint == nil)
         button.image = image
         button.contentTintColor = tint
@@ -767,7 +767,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 guard let self else { return false }
                 return !self.appState.isBusy && !self.startingRecording && !self.retrying
             }
-            talkWindow = makeWindow(title: "WISPR · Voice agent", content: view)
+            talkWindow = makeWindow(title: "wispr · Voice agent", content: view)
             talkWindow?.appearance = NSAppearance(named: .darkAqua)
             talkWindow?.titlebarAppearsTransparent = true
             talkWindow?.backgroundColor = NSColor(Color(wispr: 0x090D1C))
@@ -784,7 +784,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 settings: settings,
                 onHotKeyChange: { [weak self] in self?.reconfigureHotKey() },
                 setHotKeyEnabled: { [weak self] on in self?.hotKey.setEnabled(on) })
-            settingsWindow = makeWindow(title: "WISPR · Dictation settings", content: view)
+            settingsWindow = makeWindow(title: "wispr · Dictation settings", content: view)
         }
         present(settingsWindow)
     }
@@ -792,7 +792,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func showHistory() {
         if historyWindow == nil {
             let view = HistoryView(history: history, onPaste: { [weak self] text in self?.pasteAfterFocus(text) })
-            historyWindow = makeWindow(title: "WISPR · History", content: view)
+            historyWindow = makeWindow(title: "wispr · History", content: view)
         }
         present(historyWindow)
     }
