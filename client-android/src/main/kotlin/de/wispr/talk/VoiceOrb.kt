@@ -52,6 +52,9 @@ internal fun VoiceOrb(session: TalkSession, dictation: Dictation, modifier: Modi
     LaunchedEffect(session, dictation) {
         val orb = Orb(currentLook)
         val duration = coroutineContext[MotionDurationScale]
+        // Compose initializes its scale observer on first read. Do this before
+        // entering snapshotFlow, whose read-only snapshot forbids that write.
+        duration?.scaleFactor
         // Cancel and join the previous renderer on a turn change. Never queue stale frames.
         snapshotFlow { currentLook to (duration?.scaleFactor ?: 1f) }.collectLatest { (target, scale) ->
             val transition = orb.transitionTo(target)
