@@ -22,6 +22,30 @@ An existing unlocked identity works automatically. If an older keychain is locke
 unlock it in Keychain Access or supply `WISPR_SIGNING_KEYCHAIN_PASSWORD` privately
 for the build. Ad-hoc signing can require granting microphone and Accessibility access again.
 
+## Optional Talk build
+
+The default build keeps dictation independent of LiveKit. To include Talk, use Xcode 26 or
+newer with Swift 6.2 and [LiveKit Swift 2.21.0](https://github.com/livekit/client-sdk-swift/releases/tag/2.21.0).
+Run these commands from `client-macos`.
+
+```sh
+WISPR_BUILD_TALK=1 ./scripts/package_app.sh
+open ./wispr.app
+```
+
+Open **Talk…** from the menu bar, enter the HTTPS origin of the [Talk service](../talk/)
+and its separate bearer token without the `Bearer` prefix. Choose **Start** and wait for
+**Listening**. The microphone publishes while the call connects. Phonic processes your
+voice and may retain audio and transcripts. Use **Mute** to silence your microphone.
+Choose **End** or close the window to disconnect.
+
+The Talk token stays in memory for the request. Re-enter it for each call. Talk bypasses
+dictation history, clipboard insertion and the retry queue. Dictation and retries are
+blocked while the call is connecting, active or ending.
+
+This optional build has not been compiled or run on macOS yet. Before a demo, verify
+two-way audio and mute, close the window during a call, then test normal dictation.
+
 ## GUI
 - **Floating HUD pill** (bottom-center, always-on-top, non-activating so it never steals focus):
   live **waveform** while recording → **"transcribing…"** during the wait → brief **"inserted"** / error.

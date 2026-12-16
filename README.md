@@ -1,14 +1,17 @@
 # wispr
 
-Wispr is a macOS dictation client plus a small Node backend. The Mac records
-audio, sends it to the backend over HTTPS/mTLS, and inserts the returned text
-into the focused app.
+wispr supports two separate voice workflows.
+
+- **Dictate** is the existing Mac workflow. Record speech, transcribe it on the Node backend and insert the result in the focused app.
+- **Talk** is the Android-first voice agent. Start a private call, interrupt spoken answers and control a session timer. The [Android app](client-android/README.md) and [optional Mac build](client-macos/README.md#optional-talk-build) share the same [Talk service](talk/README.md). It can run independently of Chromium and the dictation server.
 
 ## Layout
 
+- `client-android/` - Kotlin and Compose Talk app.
 - `client-macos/` - Swift/AppKit menu bar and Dock app.
+- `talk/` - Python room issuer and speech-to-speech worker.
 - `server/` - Node HTTP/WebSocket service and dictation-service browser driver.
-- `contract/` - batch and streaming API contracts.
+- `contract/` - batch, streaming and [Talk](contract/talk.md) API contracts.
 - `deploy/` - systemd user units and deployment scripts.
 - `docs/` - implementation notes that are safe to keep with the source.
 
@@ -16,7 +19,7 @@ Keep runtime state outside the repository. The server stores its configuration,
 browser profiles, certificates, VNC credentials and logs in an app-owned
 directory. The Mac client uses the user's Application Support and Logs folders.
 
-## Configuration
+## Dictation configuration
 
 Copy `server/.env.example` to a private env file and fill in the deployment
 values:
