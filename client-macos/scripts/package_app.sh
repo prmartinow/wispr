@@ -8,8 +8,17 @@ signing_password="${WISPR_SIGNING_KEYCHAIN_PASSWORD:-}"
 unset WISPR_SIGNING_KEYCHAIN_PASSWORD
 
 CONFIG="${1:-release}"
-swift build -c "$CONFIG"
-BIN=".build/$CONFIG/wispr"
+TALK="${WISPR_BUILD_TALK:-0}"
+if [[ "$TALK" == 1 ]]; then
+  # Keep Talk's SwiftPM graph and binary artifacts separate from dictation-only builds.
+  swift build -c "$CONFIG" --scratch-path .build/talk \
+    -Xlinker -rpath -Xlinker '@executable_path/../Frameworks'
+  PRODUCTS="$(swift build -c "$CONFIG" --scratch-path .build/talk --show-bin-path)"
+else
+  swift build -c "$CONFIG"
+  PRODUCTS=".build/$CONFIG"
+fi
+BIN="$PRODUCTS/wispr"
 APP="wispr.app"
 
 rm -rf "$APP"
@@ -39,6 +48,33 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 </plist>
 PLIST
 
+if [[ "$TALK" == 1 ]]; then
+  plutil -replace NSMicrophoneUsageDescription -string \
+    'wispr uses your microphone for dictation and live voice conversations.' "$APP/Contents/Info.plist"
+  # SwiftPM selects the macOS slice. Only embed linked dynamic frameworks, never static archives.
+  mkdir -p "$APP/Contents/Frameworks"
+  linked="$(xcrun otool -L "$BIN" | awk -F/ '$1 ~ /@rpath$/ && $2 ~ /\.framework$/ {print $2}' | sort -u)"
+  while IFS= read -r name; do
+    [[ -n "$name" ]] || continue
+    ditto "$PRODUCTS/$name" "$APP/Contents/Frameworks/$name"
+  done <<< "$linked"
+  for bundle in "$PRODUCTS"/*.bundle; do
+    [[ -d "$bundle" ]] || continue
+    ditto "$bundle" "$APP/Contents/Resources/${bundle##*/}"
+  done
+fi
+
+sign_wispr() {
+  local framework
+  if [[ "$TALK" == 1 ]]; then
+    for framework in "$APP"/Contents/Frameworks/*.framework; do
+      [[ -d "$framework" ]] || continue
+      codesign --force "$@" "$framework" || return 1
+    done
+  fi
+  codesign --force "$@" "$APP"
+}
+
 # Stable local code-signing identity so Accessibility/Mic grants survive rebuilds. The signing
 # keychain is intentionally still named "wispr-signing" (internal, invisible) — renaming it
 # would force re-creating the cert and an extra re-grant for no user benefit.
@@ -48,13 +84,16 @@ WISPR_SIGNING_KEYCHAIN_PASSWORD="$signing_password" ./scripts/setup-signing.sh >
   echo "warn: local signing setup unavailable" >&2
 unset signing_password
 if security find-certificate -c "$SIGN_CN" "$SIGN_KC" >/dev/null 2>&1; then
-  if codesign --force --sign "$SIGN_CN" --keychain "$SIGN_KC" "$APP" >/dev/null 2>&1; then
+  if sign_wispr --sign "$SIGN_CN" --keychain "$SIGN_KC" >/dev/null 2>&1; then
     echo "signed with stable identity '$SIGN_CN' — TCC grants persist across rebuilds"
   else
-    codesign --force --sign - "$APP" >/dev/null 2>&1; echo "warn: stable sign failed → ad-hoc (TCC resets)"
+    sign_wispr --sign - >/dev/null 2>&1; echo "warn: stable sign failed → ad-hoc (TCC resets)"
   fi
 else
-  codesign --force --sign - "$APP" >/dev/null 2>&1 || echo "warn: codesign skipped"
+  sign_wispr --sign - >/dev/null 2>&1 || echo "warn: codesign skipped"
+fi
+if [[ "$TALK" == 1 ]]; then
+  codesign --verify --deep --strict "$APP"
 fi
 
 echo "Built $APP"
