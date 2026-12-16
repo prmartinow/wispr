@@ -38,6 +38,7 @@ import androidx.compose.ui.unit.sp
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private val Night = Color(0xFF060B14)
@@ -273,6 +274,9 @@ private fun ColumnScope.Transcript(dictation: Dictation) {
 @Composable
 private fun About(dismiss: () -> Unit) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var checking by remember { mutableStateOf(false) }
+    var result by remember { mutableStateOf<String?>(null) }
     AlertDialog(onDismissRequest = dismiss, title = { Text("About WISPR") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -285,6 +289,17 @@ private fun About(dismiss: () -> Unit) {
                         }.getOrNull() }
                     }
                     Text("Only approved devices can connect. Your private key stays on this device.")
+                    TextButton(onClick = {
+                        checking = true
+                        result = null
+                        scope.launch {
+                            val ready = runCatching { TalkApi.ready() }.getOrDefault(false)
+                            result = if (ready) "Device approved" else "Couldn’t verify access"
+                            checking = false
+                        }
+                    }, enabled = !checking) {
+                        Text(if (checking) "Checking…" else result ?: "Check access")
+                    }
                     certificate?.let { encoded ->
                         TextButton(onClick = {
                             val pem = "-----BEGIN CERTIFICATE-----\n" + encoded.chunked(64).joinToString("\n") +

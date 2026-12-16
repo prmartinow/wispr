@@ -45,6 +45,7 @@ internal class TalkSession(private val app: Context, private val scope: Coroutin
     var deadline by mutableStateOf<Long?>(null)
         private set
     private var room: Room? = null
+    private var relay: RelayCall? = null
     private var session: Job? = null
     private val meter = VoiceMeter()
 
@@ -55,7 +56,21 @@ internal class TalkSession(private val app: Context, private val scope: Coroutin
         val attempt = scope.launch(start = CoroutineStart.LAZY) {
             var failure: String? = null
             try {
-                join(TalkApi.open())
+                if (BuildConfig.USE_LIVEKIT) join(TalkApi.open())
+                else {
+                    val call = TalkApi.relay(app) { message ->
+                        when (message.optString("status")) {
+                            "waiting" -> phase = Phase.Waiting
+                            "voice_ready", "listening", "interrupt" -> phase = Phase.Listening
+                            "thinking" -> phase = Phase.Thinking
+                            "speaking" -> phase = Phase.Speaking
+                            "timer" -> updateTimer(message)
+                        }
+                    }
+                    ensureActive()
+                    relay = call
+                    call.run()
+                }
             } catch (_: TimeoutCancellationException) {
                 failure = "Voice took too long to connect. Check your network and retry."
             } catch (e: CancellationException) {
@@ -143,7 +158,9 @@ internal class TalkSession(private val app: Context, private val scope: Coroutin
     }
 
     fun toggleMic() {
-        val active = room ?: return
+        val active = room
+        val call = relay
+        if (active == null && call == null) return
         val parent = session ?: return
         if (changingMic || phase == Phase.Connecting) return
         changingMic = true
@@ -152,13 +169,14 @@ internal class TalkSession(private val app: Context, private val scope: Coroutin
         scope.launch(parent) {
             try {
                 withTimeout(5_000) {
-                    check(active.localParticipant.setMicrophoneEnabled(enable))
+                    if (call != null) call.setMuted(!enable)
+                    else check(active?.localParticipant?.setMicrophoneEnabled(enable) == true)
                 }
-                if (room === active) muted = !enable
+                if (session === parent) muted = !enable
             } catch (_: Exception) {
-                if (room === active) stop("Couldn’t switch the microphone. The call ended for privacy. Try again.")
+                if (session === parent) stop("Couldn’t switch the microphone. The call ended for privacy. Try again.")
             } finally {
-                if (room === active) {
+                if (session === parent) {
                     changingMic = false
                     updateMeter()
                 }
@@ -181,7 +199,7 @@ internal class TalkSession(private val app: Context, private val scope: Coroutin
         meter.follow(mic?.takeUnless { it.muted }?.track as? AudioTrack)
     }
 
-    fun level(): Float = meter.level()
+    fun level(): Float = relay?.level() ?: meter.level()
 
     fun stop(hint: String? = null) = finish(hint, cancelAttempt = true)
 
@@ -190,6 +208,8 @@ internal class TalkSession(private val app: Context, private val scope: Coroutin
         val active = room
         session = null
         room = null
+        relay?.close()
+        relay = null
         meter.follow(null)
         // The attempt's own finally block only needs to stop pending mic changes.
         if (cancelAttempt) job?.cancel() else job?.cancelChildren()

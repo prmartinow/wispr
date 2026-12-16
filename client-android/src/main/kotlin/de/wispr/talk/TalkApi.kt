@@ -56,6 +56,18 @@ internal object TalkApi {
         client.newBuilder().callTimeout(130, TimeUnit.SECONDS).readTimeout(120, TimeUnit.SECONDS).build()
     }
 
+    suspend fun relay(app: android.content.Context, notice: (JSONObject) -> Unit): RelayCall {
+        val client = withContext(Dispatchers.IO) { service }
+        return RelayCall(app, client, BuildConfig.PUBLIC_ORIGIN + "/v1/app/voice", notice)
+    }
+
+    suspend fun ready(): Boolean = withContext(Dispatchers.IO) {
+        val request = Request.Builder().url(BuildConfig.PUBLIC_ORIGIN + "/v1/app/ready").build()
+        val call = service.newCall(request)
+        call.timeout().timeout(8, TimeUnit.SECONDS)
+        call.execute().use { it.code == 204 }
+    }
+
     suspend fun open(): Grant {
         val data = post("room", ByteArray(0).toRequestBody())
         return try {
