@@ -1,8 +1,8 @@
 <resources>
     <style name="Theme.Talk" parent="android:style/Theme.Material.NoActionBar">
         <item name="android:fontFamily">sans</item>
-        <item name="android:windowBackground">#0C1114</item>
-        <item name="android:navigationBarColor">#0C1114</item>
+        <item name="android:windowBackground">#060B14</item>
+        <item name="android:navigationBarColor">#060B14</item>
         <item name="android:colorAccent">#B1F9D7</item>
     </style>
 </resources>

@@ -1,8 +1,6 @@
 package de.wispr.talk
 
 import android.os.SystemClock
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -18,8 +16,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.semantics.*
@@ -34,17 +32,16 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.SecureFlagPolicy
 import java.util.Locale
-import kotlin.math.*
 import kotlinx.coroutines.delay
 
-private val Night = Color(0xFF0C1114)
+private val Night = Color(0xFF060B14)
 private val Mint = Color(0xFFB1F9D7)
-private val Ash = Color(0xFFA8B8B8)
+private val Ash = Color(0xFFADB8CA)
 private val Coral = Color(0xFFFFADA3)
 internal val TalkColors = darkColorScheme(
     primary = Mint, onPrimary = Color(0xFF0A3126),
     background = Night, onBackground = Color(0xFFF3F7F6),
-    surface = Color(0xFF172124), onSurface = Color(0xFFF3F7F6),
+    surface = Color(0xFF161F2E), onSurface = Color(0xFFF3F7F6),
     onSurfaceVariant = Ash, error = Coral,
 )
 
@@ -60,12 +57,6 @@ internal fun TalkScreen(
     var editing by remember { mutableStateOf(false) }
     val active = session.phase != Phase.Idle
     val error = session.error
-    val accent = when {
-        error != null -> Coral
-        session.muted -> Ash
-        session.phase == Phase.Speaking -> Color(0xFFA4CDFD)
-        else -> Mint
-    }
     val title = when (session.phase) {
         Phase.Idle -> when {
             error != null -> "Call unavailable"
@@ -94,7 +85,8 @@ internal fun TalkScreen(
                 Modifier.widthIn(max = 520.dp).fillMaxSize().padding(horizontal = 24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.fillMaxWidth().padding(top = 12.dp).heightIn(min = 48.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
                     Logo()
                     Spacer(Modifier.width(10.dp))
                     Text("wispr", fontWeight = FontWeight.Bold, fontSize = 23.sp, letterSpacing = (-1).sp)
@@ -106,20 +98,28 @@ internal fun TalkScreen(
                             Sliders()
                         }
                     } else {
-                        Text(if (session.muted) "Muted" else if (session.phase == Phase.Connecting) "Joining" else "Mic on",
-                            color = accent, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                        val joining = session.phase == Phase.Connecting
+                        val accent = if (joining) Ash else if (session.muted) Coral else Mint
+                        Row(Modifier.background(accent.copy(alpha = .09f), CircleShape)
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.size(6.dp).background(accent, CircleShape))
+                            Spacer(Modifier.width(7.dp))
+                            Text(if (session.muted) "Muted" else if (joining) "Joining" else "Mic on",
+                                color = accent, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                        }
                     }
                 }
                 BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
                     val available = maxHeight
-                    val diameter = minOf(maxWidth, (available * .57f).coerceIn(120.dp, 320.dp))
+                    val diameter = minOf(maxWidth, (available * .62f).coerceIn(120.dp, 380.dp))
                     Column(
                         Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).heightIn(min = available)
                             .padding(vertical = 12.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center,
                     ) {
-                        Wave(session, accent, Modifier.size(diameter))
+                        VoiceOrb(session, Modifier.size(diameter))
                         Spacer(Modifier.height(12.dp))
                         Text(title, Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                             fontSize = 34.sp, lineHeight = 40.sp, fontWeight = FontWeight.SemiBold,
@@ -137,11 +137,18 @@ internal fun TalkScreen(
                             onClick = session::toggleMic,
                             enabled = session.phase != Phase.Connecting && !session.changingMic,
                             modifier = Modifier.weight(1f).heightIn(min = 60.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                             colors = ButtonDefaults.filledTonalButtonColors(
                                 containerColor = TalkColors.surface, contentColor = Mint),
-                        ) { Text(if (session.muted) "Unmute" else "Mute", fontSize = 17.sp) }
+                        ) {
+                            Mic(slashed = !session.muted)
+                            Spacer(Modifier.width(9.dp))
+                            Text(if (session.muted) "Unmute" else "Mute", fontSize = 17.sp)
+                        }
                         Button({ session.stop() }, Modifier.weight(1f).heightIn(min = 60.dp),
                             colors = ButtonDefaults.buttonColors(containerColor = Coral, contentColor = Night)) {
+                            HangUp()
+                            Spacer(Modifier.width(9.dp))
                             Text("End", fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
                         }
                     }
@@ -239,32 +246,6 @@ private fun Countdown(deadline: Long) {
 }
 
 @Composable
-private fun Wave(session: TalkSession, accent: Color, modifier: Modifier) {
-    val volume by produceState(0f, session.phase) {
-        value = 0f
-        while (session.phase != Phase.Idle) {
-            value = session.level()
-            delay(75)
-        }
-    }
-    val level by animateFloatAsState(sqrt(volume), tween(100), label = "Audio level")
-    Canvas(modifier) {
-        val r = size.minDimension / 2
-        drawCircle(Brush.radialGradient(listOf(accent.copy(.14f), accent.copy(.05f), Color.Transparent),
-            radius = r))
-        drawCircle(accent.copy(.095f), r * .88f, style = Stroke(1.dp.toPx()))
-        drawCircle(accent.copy(.25f), r * .73f + r * .1f * level, style = Stroke(1.dp.toPx()))
-        val heights = listOf(.035f, .07f, .14f, .08f, .19f, .31f, .17f, .08f, .24f, .39f,
-            .26f, .11f, .17f, .28f, .14f, .09f, .15f, .06f, .035f)
-        for ((i, base) in heights.withIndex()) {
-            val x = center.x + (i - 9) * r * .066f
-            val h = r * base * (.72f + level * .8f)
-            drawLine(accent, Offset(x, center.y - h), Offset(x, center.y + h), r * .032f, StrokeCap.Round)
-        }
-    }
-}
-
-@Composable
 private fun Logo() {
     Canvas(Modifier.size(28.dp)) {
         listOf(.14f, .32f, .46f, .25f, .12f).forEachIndexed { index, h ->
@@ -288,13 +269,42 @@ private fun Sliders() {
 }
 
 @Composable
-private fun Mic() {
+private fun Mic(slashed: Boolean = false) {
+    val ink = LocalContentColor.current
     Canvas(Modifier.size(21.dp)) {
         val w = size.width
         val stroke = Stroke(w * .085f, cap = StrokeCap.Round)
-        drawRoundRect(Night, Offset(.35f * w, .04f * w), Size(.30f * w, .55f * w),
+        drawRoundRect(ink, Offset(.35f * w, .04f * w), Size(.30f * w, .55f * w),
             androidx.compose.ui.geometry.CornerRadius(.15f * w))
-        drawArc(Night, 0f, 180f, false, Offset(.19f * w, .14f * w), Size(.62f * w, .62f * w), style = stroke)
-        drawLine(Night, Offset(.5f * w, .76f * w), Offset(.5f * w, .95f * w), stroke.width, StrokeCap.Round)
+        drawArc(ink, 0f, 180f, false, Offset(.19f * w, .14f * w), Size(.62f * w, .62f * w), style = stroke)
+        drawLine(ink, Offset(.5f * w, .76f * w), Offset(.5f * w, .95f * w), stroke.width, StrokeCap.Round)
+        if (slashed) {
+            val a = Offset(.12f * w, .12f * w)
+            val b = Offset(.88f * w, .88f * w)
+            drawLine(TalkColors.surface, a, b, stroke.width * 2.4f, StrokeCap.Round)
+            drawLine(ink, a, b, stroke.width, StrokeCap.Round)
+        }
+    }
+}
+
+@Composable
+private fun HangUp() {
+    val ink = LocalContentColor.current
+    Canvas(Modifier.size(22.dp)) {
+        val w = size.width
+        drawPath(Path().apply {
+            moveTo(.04f * w, .44f * w)
+            cubicTo(.26f * w, .20f * w, .74f * w, .20f * w, .96f * w, .44f * w)
+            quadraticTo(1f * w, .48f * w, .99f * w, .54f * w)
+            lineTo(.94f * w, .71f * w)
+            lineTo(.70f * w, .62f * w)
+            lineTo(.70f * w, .47f * w)
+            quadraticTo(.5f * w, .41f * w, .30f * w, .47f * w)
+            lineTo(.30f * w, .62f * w)
+            lineTo(.06f * w, .71f * w)
+            lineTo(.01f * w, .54f * w)
+            quadraticTo(0f, .48f * w, .04f * w, .44f * w)
+            close()
+        }, ink)
     }
 }

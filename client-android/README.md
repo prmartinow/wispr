@@ -11,7 +11,7 @@ Set `ANDROID_HOME` to your Android SDK and run these commands from
 `client-android/`. Add `--offline` if you have cached the dependencies.
 
 ```sh
-gradle assembleDebug
+gradle testDebugUnitTest assembleDebug
 apk=build/outputs/apk/debug/wispr-talk-debug.apk
 apksigner verify "$apk"
 adb install -r "$apk"
@@ -32,6 +32,12 @@ debug key needs a fresh install.
 3. Tap **End** or leave the activity to disconnect and release the room.
    Settings stay in activity memory and disappear when the activity is destroyed.
 
+The orb follows microphone volume in turquoise while listening, folds inward
+in violet while preparing a reply, and follows the agent’s voice in amber and
+pink while speaking. Interrupt a reply to return to listening. The microphone
+badge stays independent, so you can still see the agent speaking on mute.
+The meter uses the call’s existing audio tracks and keeps no audio samples.
+
 For a debug build only, `adb reverse tcp:PORT tcp:PORT` lets the phone use
 `http://127.0.0.1:PORT` on the ADB host. A loopback LiveKit signaling URL
 (`ws://127.0.0.1:PORT`) needs its own reverse mapping. WebRTC media also needs a
@@ -45,6 +51,10 @@ to return to the idle screen. No network request or microphone permission
 prompt should occur until **Start**. With a configured service, verify that a
 denied permission or unavailable service shows a retry, an active room waits for
 the agent’s `voice_ready`, and backgrounding drops the microphone.
+
+Mute while listening and check that the orb settles to a still grey. With
+Android animations disabled, the orb should change color and the status label
+should update on each turn without continuous motion.
 
 For the time limit check, send `{"status":"call_ended"}` from `wispr-agent` on
 `wispr.talk` before disconnecting. Expect **Ready to talk** and **Start**, with
