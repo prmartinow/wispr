@@ -9,13 +9,12 @@ into the focused app.
 - `client-macos/` - Swift/AppKit menu bar and Dock app.
 - `server/` - Node HTTP/WebSocket service and dictation-service browser driver.
 - `contract/` - batch and streaming API contracts.
-- `deploy/` - systemd user-unit templates and RPC deployment helpers.
+- `deploy/` - systemd user units and deployment scripts.
 - `docs/` - implementation notes that are safe to keep with the source.
 
-Runtime state does not belong in this repo. On the RPC host, production state
-uses an app-owned root such as `$HOME/.wispr` for env files, browser profiles,
-mTLS material, VNC auth, and logs. On macOS, app data lives under
-`~/Library/Application Support/wispr` and logs under `~/Library/Logs/wispr`.
+Keep runtime state outside the repository. The server stores its configuration,
+browser profiles, certificates, VNC credentials and logs in an app-owned
+directory. The Mac client uses the user's Application Support and Logs folders.
 
 ## Configuration
 

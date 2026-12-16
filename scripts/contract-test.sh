@@ -10,7 +10,7 @@
 # Usage:
 #   WISPR_SERVER_URL=https://wispr.local:8443 WISPR_TOKEN=... \
 #     WISPR_CLIENT_CERT=... WISPR_CLIENT_KEY=... WISPR_CA_CERT=... ./scripts/contract-test.sh
-#   ./scripts/contract-test.sh --keep-wav /tmp/rpc-dictation-test.wav   # also save the clip
+#   ./scripts/contract-test.sh --keep-wav sample.wav   # also save the clip
 set -euo pipefail
 
 URL="${WISPR_SERVER_URL:-https://wispr.local:8443}"
@@ -18,7 +18,7 @@ TOKEN="${WISPR_TOKEN:-}"
 CLIENT_CERT="${WISPR_CLIENT_CERT:-}"
 CLIENT_KEY="${WISPR_CLIENT_KEY:-}"
 CA_CERT="${WISPR_CA_CERT:-}"
-PHRASE="${WISPR_TEST_PHRASE:-rpc dictation test successful}"
+PHRASE="${WISPR_TEST_PHRASE:-wispr dictation test successful}"
 OUT_WAV=""
 [ "${1:-}" = "--keep-wav" ] && OUT_WAV="${2:?path required after --keep-wav}"
 

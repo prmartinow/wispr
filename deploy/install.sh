@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Install/refresh the wispr service as persistent systemd --user units.
-# ops has linger enabled, so these start at boot. Idempotent.
+# Enable lingering for the service account to start user units at boot.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 WISPR_STATE_DIR="${WISPR_STATE_DIR:-$HOME/.wispr}"

@@ -40,7 +40,7 @@ const numCfg = (name, fallback) => {
 
 const TOKEN = cfg('WISPR_BEARER_TOKEN');
 const HTTP_PORT = numCfg('PORT', 8090);
-const HTTP_HOST = cfg('HOST', '0.0.0.0'); // reached by VPS Caddy/WG and legacy LAN clients.
+const HTTP_HOST = cfg('HOST', '0.0.0.0');
 const HTTPS_PORT = numCfg('LAN_TLS_PORT', 8443);
 const HTTPS_HOST = cfg('LAN_TLS_HOST', '0.0.0.0');
 const WISPR_STATE_DIR = cfg('WISPR_STATE_DIR', path.join(os.homedir(), '.wispr'));

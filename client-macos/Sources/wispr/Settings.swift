@@ -132,7 +132,7 @@ final class Settings: ObservableObject {
         return URL(string: EndpointPolicy.lanURLString)!
     }
 
-    /// Optional off-LAN endpoint (e.g. https://wispr.p12w.xyz), reached over mTLS.
+    /// Optional remote endpoint reached over mTLS.
     var remoteURL: URL? {
         let s = remoteURLString.trimmingCharacters(in: .whitespaces)
         guard !s.isEmpty, let url = URL(string: s), EndpointPolicy.allowedRemote(url) else { return nil }

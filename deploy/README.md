@@ -1,7 +1,7 @@
 # Deploying Wispr
 
-The RPC deployment runs as `systemctl --user` units. The code lives in the repo;
-runtime state lives outside the repo.
+The dictation server runs as systemd user services. Store runtime state outside
+the source tree.
 
 Default runtime layout:
 

@@ -3,6 +3,10 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+# Keep the optional unlock password out of the Swift build environment.
+signing_password="${WISPR_SIGNING_KEYCHAIN_PASSWORD:-}"
+unset WISPR_SIGNING_KEYCHAIN_PASSWORD
+
 CONFIG="${1:-release}"
 swift build -c "$CONFIG"
 BIN=".build/$CONFIG/wispr"
@@ -40,9 +44,10 @@ PLIST
 # would force re-creating the cert and an extra re-grant for no user benefit.
 SIGN_CN="wispr Local Signing"
 SIGN_KC="$HOME/Library/Keychains/wispr-signing.keychain-db"
-"$(dirname "$0")/setup-signing.sh" >/dev/null 2>&1 || true
+WISPR_SIGNING_KEYCHAIN_PASSWORD="$signing_password" ./scripts/setup-signing.sh >/dev/null || \
+  echo "warn: local signing setup unavailable" >&2
+unset signing_password
 if security find-certificate -c "$SIGN_CN" "$SIGN_KC" >/dev/null 2>&1; then
-  security unlock-keychain -p wispr-local "$SIGN_KC" 2>/dev/null || true
   if codesign --force --sign "$SIGN_CN" --keychain "$SIGN_KC" "$APP" >/dev/null 2>&1; then
     echo "signed with stable identity '$SIGN_CN' — TCC grants persist across rebuilds"
   else

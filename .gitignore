@@ -18,3 +18,20 @@ transcribe/
 # mTLS client cert (off-repo)
 *.p12
 deploy/mtls/*.crt
+
+# Private configuration, credentials and signing materials
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+*.crt
+*.pfx
+*.keychain*
+*.jks
+*.keystore
+*.mobileprovision
+*.p8
+*.cer
+*.apk
+*.aab

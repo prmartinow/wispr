@@ -16,6 +16,12 @@ open ./wispr.app              # configure server/token in Settings (gear), or se
 Set the server URL in Settings or seed it once with `WISPR_SERVER_URL`. The token and client
 mTLS files are stored under `~/Library/Application Support/wispr` with private permissions.
 
+New builds create a local signing identity and save its random keychain password in
+`~/Library/Application Support/wispr/signing-keychain.pass` with mode `0600`.
+An existing unlocked identity works automatically. If an older keychain is locked,
+unlock it in Keychain Access or supply `WISPR_SIGNING_KEYCHAIN_PASSWORD` privately
+for the build. Ad-hoc signing can require granting microphone and Accessibility access again.
+
 ## GUI
 - **Floating HUD pill** (bottom-center, always-on-top, non-activating so it never steals focus):
   live **waveform** while recording → **"transcribing…"** during the wait → brief **"inserted"** / error.
