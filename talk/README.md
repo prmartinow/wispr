@@ -1,4 +1,9 @@
-# wispr Talk service
+# WISPR voice services
+
+The [device service](../contract/app.md) handles both Android modes on a single
+HTTPS origin. Run `owner.py` behind a mutually authenticated proxy with the
+private service configuration from the contract. The remaining setup here
+covers the optional LiveKit deployment.
 
 The Talk service issues room grants and runs one voice worker independently of dictation. Both the worker and the client need access to the same LiveKit server.
 
@@ -26,19 +31,15 @@ Supply these environment variables to the process through a private service conf
 .venv/bin/python service.py
 ```
 
-For USB testing with the Android debug APK, run the service and ADB on the same computer. Forward the room request port to the phone.
-
-```sh
-adb reverse tcp:8091 tcp:8091
-```
-
-Enter `http://127.0.0.1:8091` and **only the Talk token** in the debug APK. This forwards the grant request. The phone still needs direct WebRTC access to LiveKit. After testing, end the call, run `adb reverse --remove tcp:8091`.
-
-For normal Android or Mac use, route an HTTPS origin with a trusted certificate to the service on loopback. Forward just the [room route](../contract/talk.md). Use one service process for the single-call limit. Do not expose a bare HTTP listener or place secrets in a URL. A shared bearer token suits a personal demo. Give individual users their own identities before opening access more broadly.
+For Android or Mac, configure a trusted HTTPS proxy to accept the approved
+client certificate on `POST /v1/app/room` and forward only that route to
+`POST /v1/talk/room` on this private service. Replace the Authorization header
+with the dedicated Talk bearer on the proxy. The regular Android build uses
+the device service instead. See the [app contract](../contract/app.md).
 
 ## What to verify
 
-1. Tap **Start** in [Android](../client-android/README.md) and wait for Listening. Ask “What is two plus three?” Confirm audible speech.
+1. Tap **Start conversation** in [Android](../client-android/README.md) and wait for Listening. Ask “What is two plus three?” Confirm audible speech.
 2. Interrupt a longer answer. Confirm the previous reply stops. Check mute and unmute.
 3. Ask to start a three-minute timer and add a minute. Check the displayed deadline. The [timer tool](https://docs.phonic.ai/docs/build/tools/websocket_tools) deduplicates calls by ID. It only tracks a countdown during this call. It does not schedule an OS alarm.
 4. End or background the app and confirm microphone release. Start a new session and check the previous countdown is gone. Test over Wi-Fi and cellular.

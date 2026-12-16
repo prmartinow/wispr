@@ -1,15 +1,19 @@
-# wispr
+# WISPR
 
-wispr supports two separate voice workflows.
+Choose **Dictation** or **Voice agent**. The [Android app](client-android/README.md)
+connects through a [private device service](contract/app.md). The [Mac app](client-macos/README.md)
+keeps dictation shortcuts and supports an optional LiveKit voice panel.
 
-- **Dictate** is the existing Mac workflow. Record speech, transcribe it on the Node backend and insert the result in the focused app.
-- **Talk** is the Android-first voice agent. Start a private call, interrupt spoken answers and control a session timer. The [Android app](client-android/README.md) and [optional Mac build](client-macos/README.md#optional-talk-build) share the same [Talk service](talk/README.md). It can run independently of Chromium and the dictation server.
+- **Dictation** transcribes a recording. Copy or share the result on Android,
+  or insert it into the focused app on macOS.
+- **Voice agent** supports spoken replies, interruption, mute and a visual timer.
+  Speech processing begins only when you start a conversation.
 
 ## Layout
 
-- `client-android/` - Kotlin and Compose Talk app.
+- `client-android/` - Kotlin and Compose app.
 - `client-macos/` - Swift/AppKit menu bar and Dock app.
-- `talk/` - Python room issuer and speech-to-speech worker.
+- `talk/` - Private device service, voice worker and optional LiveKit room issuer.
 - `server/` - Node HTTP/WebSocket service and dictation-service browser driver.
 - `contract/` - batch, streaming and [Talk](contract/talk.md) API contracts.
 - `deploy/` - systemd user units and deployment scripts.
