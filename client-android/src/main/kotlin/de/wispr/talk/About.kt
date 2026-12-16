@@ -24,7 +24,7 @@ internal fun About(dismiss: () -> Unit) {
     val scope = rememberCoroutineScope()
     var checking by remember { mutableStateOf(false) }
     var result by remember { mutableStateOf<String?>(null) }
-    AlertDialog(onDismissRequest = dismiss, title = { Text("About WISPR") },
+    AlertDialog(onDismissRequest = dismiss, title = { Text("About wispr") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("Dictation sends up to 90 seconds of audio to your transcription service after recording. Very quiet clips stay on your device unless you send them. You can retry failed recordings until you leave the app.")
@@ -52,7 +52,7 @@ internal fun About(dismiss: () -> Unit) {
                             val pem = "-----BEGIN CERTIFICATE-----\n" + encoded.chunked(64).joinToString("\n") +
                                 "\n-----END CERTIFICATE-----\n"
                             context.getSystemService(ClipboardManager::class.java)
-                                .setPrimaryClip(ClipData.newPlainText("WISPR public certificate", pem))
+                                .setPrimaryClip(ClipData.newPlainText("wispr public certificate", pem))
                         }) { Text("Copy public certificate") }
                     }
                 }

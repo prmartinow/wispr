@@ -30,7 +30,7 @@ internal object DeviceIdentity {
                 .setAlgorithmParameterSpec(ECGenParameterSpec("secp256r1"))
                 // TLS hashes its own transcript and asks Keystore to sign that digest.
                 .setDigests(KeyProperties.DIGEST_NONE, KeyProperties.DIGEST_SHA256)
-                .setCertificateSubject(X500Principal("CN=WISPR"))
+                .setCertificateSubject(X500Principal("CN=wispr"))
                 .setCertificateNotAfter(Date(System.currentTimeMillis() + 730L * 86_400_000))
                 .build()
             KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, STORE).apply {

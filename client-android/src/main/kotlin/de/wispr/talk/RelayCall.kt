@@ -63,8 +63,8 @@ internal class RelayCall(
         override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
             val hint = when {
                 t is SSLException -> "Couldn’t verify this device or the service."
-                response?.code == 401 || response?.code == 403 -> "This device hasn’t been approved for WISPR."
-                response?.code == 409 || response?.code == 429 -> "WISPR is busy. Try again in a moment."
+                response?.code == 401 || response?.code == 403 -> "This device hasn’t been approved for wispr."
+                response?.code == 409 || response?.code == 429 -> "wispr is busy. Try again in a moment."
                 else -> LOST
             }
             events.close(TalkFailure(hint))

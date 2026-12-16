@@ -100,7 +100,7 @@ internal object TalkApi {
             call.enqueue(object : Callback {
                 override fun onFailure(call: Call, e: IOException) {
                     val message = if (e is SSLException) "Couldn’t verify this device or the service."
-                        else "Can’t reach WISPR. Check your connection and try again."
+                        else "Can’t reach wispr. Check your connection and try again."
                     continuation.resumeWithException(TalkFailure(message))
                 }
 
@@ -120,8 +120,8 @@ internal object TalkApi {
         if (action == "dictate" && response.code == 504) throw TalkFailure(NO_TRANSCRIPT)
         when (response.code) {
             200 -> Unit
-            401, 403 -> throw TalkFailure("This device hasn’t been approved for WISPR.")
-            409, 429 -> throw TalkFailure("WISPR is busy. Try again in a moment.")
+            401, 403 -> throw TalkFailure("This device hasn’t been approved for wispr.")
+            409, 429 -> throw TalkFailure("wispr is busy. Try again in a moment.")
             413 -> throw TalkFailure("Recording too long. Try a shorter clip.")
             else -> throw TalkFailure("This service is unavailable. Try again later.")
         }

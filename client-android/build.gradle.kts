@@ -19,8 +19,8 @@ android {
         applicationId = "de.wispr.talk"
         minSdk = 26
         targetSdk = 37
-        versionCode = 2
-        versionName = "0.2"
+        versionCode = 3
+        versionName = "0.3"
         buildConfigField("String", "PUBLIC_ORIGIN", "\"$origin\"")
         val liveKit = providers.gradleProperty("wisprLiveKit").orNull?.toBooleanStrict() ?: false
         buildConfigField("boolean", "USE_LIVEKIT", liveKit.toString())

@@ -85,7 +85,7 @@ internal fun TalkScreen(
                 Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
                     Logo()
                     Spacer(Modifier.width(8.dp))
-                    Text("WISPR", fontWeight = FontWeight.Bold, fontSize = 15.sp, letterSpacing = 1.5.sp)
+                    Text("wispr", fontWeight = FontWeight.Bold, fontSize = 18.sp, letterSpacing = .1.sp)
                     Spacer(Modifier.weight(1f))
                     when (controls) {
                         Controls.Ready -> Info { about = true }
@@ -236,7 +236,7 @@ private fun Actions(
                     })
                     Pill("Copy", active, {
                         context.getSystemService(ClipboardManager::class.java)
-                            .setPrimaryClip(ClipData.newPlainText("WISPR", text))
+                            .setPrimaryClip(ClipData.newPlainText("wispr", text))
                         if (android.os.Build.VERSION.SDK_INT < 33) Toast.makeText(context, "Copied", Toast.LENGTH_SHORT).show()
                     }, Mint)
                 }
@@ -287,7 +287,7 @@ private fun RowScope.Pill(
 
 @Composable
 private fun Info(open: () -> Unit) {
-    IconButton(open, Modifier.semantics { contentDescription = "About WISPR" }) {
+    IconButton(open, Modifier.semantics { contentDescription = "About wispr" }) {
         Canvas(Modifier.size(18.dp)) {
             val w = size.width
             drawCircle(Ash, w * .44f, style = Stroke(w * .073f))
