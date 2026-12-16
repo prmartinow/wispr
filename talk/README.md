@@ -1,4 +1,4 @@
-# WISPR voice services
+# wispr voice services
 
 The [device service](../contract/app.md) handles both Android modes on a single
 HTTPS origin. Run `owner.py` behind a mutually authenticated proxy with the
@@ -39,7 +39,7 @@ the device service instead. See the [app contract](../contract/app.md).
 
 ## What to verify
 
-1. Tap **Start conversation** in [Android](../client-android/README.md) and wait for Listening. Ask “What is two plus three?” Confirm audible speech.
+1. Tap **Voice agent** in [Android](../client-android/README.md) and wait for Listening. Ask “What is two plus three?” Confirm audible speech.
 2. Interrupt a longer answer. Confirm the previous reply stops. Check mute and unmute.
 3. Ask to start a three-minute timer and add a minute. Check the displayed deadline. The [timer tool](https://docs.phonic.ai/docs/build/tools/websocket_tools) deduplicates calls by ID. It only tracks a countdown during this call. It does not schedule an OS alarm.
 4. End or background the app and confirm microphone release. Start a new session and check the previous countdown is gone. Test over Wi-Fi and cellular.

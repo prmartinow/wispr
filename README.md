@@ -1,7 +1,7 @@
-# WISPR
+# wispr
 
-Choose **Dictation** or **Voice agent**. The [Android app](client-android/README.md)
-connects through a [private device service](contract/app.md). The [Mac app](client-macos/README.md)
+Tap **Dictate** or **Voice agent** in the [Android app](client-android/README.md).
+Both use a [private device service](contract/app.md). The [Mac app](client-macos/README.md)
 keeps dictation shortcuts and supports an optional LiveKit voice panel.
 
 - **Dictation** transcribes a recording. Copy or share the result on Android,

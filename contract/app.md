@@ -1,4 +1,4 @@
-# WISPR device service
+# wispr device service
 
 The app uses one HTTPS origin. It presents its client certificate during TLS.
 Only explicitly approved clients can use these routes. The edge must verify

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Launch the frontend/live Wispr Chromium lane. This is lane 0: CDP 9223, mic virtmic_in,
+# Launch the frontend/live wispr Chromium lane. This is lane 0: CDP 9223, mic virtmic_in,
 # first tile on DISPLAY :95.
 set -euo pipefail
 

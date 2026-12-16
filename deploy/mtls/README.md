@@ -1,6 +1,6 @@
 # Remote Access With mTLS
 
-Wispr can be placed behind an HTTPS reverse proxy that requires client
+wispr can be placed behind an HTTPS reverse proxy that requires client
 certificates before forwarding requests to the backend.
 
 This directory contains only templates. Real client CAs, private keys, issued

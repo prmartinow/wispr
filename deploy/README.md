@@ -1,4 +1,4 @@
-# Deploying Wispr
+# Deploying wispr
 
 The dictation server runs as systemd user services. Store runtime state outside
 the source tree.

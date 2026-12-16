@@ -1,18 +1,22 @@
-# WISPR for Android
+# wispr for Android
 
-Choose **Dictation** or **Voice agent**. WISPR remembers the most recent
-mode and only asks for the microphone after you start. Open **About WISPR**
-to check access without opening the microphone or calling a speech provider.
+Tap **Dictate** to record a note or **Voice agent** to start a conversation.
+The controls change in place. wispr asks for microphone access after the
+first tap. Open **About wispr** to check device approval without opening
+the microphone or calling a speech provider.
 
-- **Dictation** captures up to 90 seconds of mono PCM at 48 kHz. Finish the
-  recording to transcribe it, then select, copy or share the text. If an upload
-  fails you can retry it in memory. Cancel, discard or leave the activity to
-  drop pending audio. The app keeps no audio files or transcript database.
+- **Dictate** captures up to 90 seconds of mono PCM at 48 kHz. Tap **Finish**
+  to transcribe it. Select, copy or share the text, then tap **Done**.
+  If the whole recording is very quiet, the app offers **Discard** or
+  **Send anyway** before uploading it. This volume check cannot distinguish
+  speech from background noise. If no transcript comes back, **Retry** sends
+  the same recording again. Cancel, discard or leave the activity to drop
+  pending audio. The app keeps no audio files or transcript database.
 - **Voice agent** starts a live conversation. Interrupt a reply by speaking.
   Mute stops the microphone while letting the reply play. End the call or leave
   the app to disconnect. Phonic processes speech and may retain audio and
   transcripts. Timers belong to the call.
-- The waveform follows dictation volume. The orb follows your voice in
+- The orb unfolds into a waveform during dictation. In a call it follows your voice in
   turquoise, folds inward in violet while waiting for a response, and follows
   replies in amber and pink. With animations turned off the labels and colors
   still change.
@@ -38,7 +42,7 @@ build can use an explicit HTTP loopback origin with a port for a synthetic
 service. Release builds exclude this exception.
 
 On first launch the app creates a per-installation EC key in Android Keystore.
-In **About WISPR**, use **Copy public certificate** to transfer only the
+In **About wispr**, use **Copy public certificate** to transfer only the
 certificate to the operator. Approve it on the HTTPS gateway after checking
 the fingerprint through a trusted channel. Select **Check access** and expect
 **Device approved**. Installing the same APK elsewhere grants no access.
@@ -47,9 +51,11 @@ origin or reinstalling. Renew before the two-year certificate expires.
 
 ## Verification
 
-With a mock service, switch modes and check that the microphone stays off
-until Start. Exercise permission denial, recording, finish, retry, cancel,
-copy and share. Check mute during listening and speech, interruption, a timer,
+With a mock service, check that the microphone stays off until you tap
+an action. Deny microphone access and return to the two actions. Finish a
+silent recording. Verify zero uploads until you choose **Send anyway**.
+Return a timeout and verify **Retry** sends the original audio once.
+Check cancel, copy and share, mute during listening and speech, interruption, a timer,
 manual and timed hang-up, and leaving during capture. A fresh call must start
 without a pending timer. An unexpected disconnect should allow a retry.
 

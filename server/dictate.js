@@ -259,7 +259,7 @@ function watchOwnedServiceTabs(ctx) {
   for (const page of ctx.pages()) observe(page);
 }
 
-// These contexts belong only to the dedicated Wispr service profiles.
+// These contexts belong only to the dedicated wispr service profiles.
 async function normalizeServicePages(ctx, preferred = null) {
   let pages = ctx.pages().filter(p => !p.isClosed());
   const previousSelection = ctx._wisprSelectedServicePage;
@@ -335,7 +335,7 @@ const DICTATION_LABELS = {
   start: /^(?:Start dictation|Dictate)$/i,
   finish: /^(?:Submit dictation|Stop dictation)$/i,
   cancel: /^Cancel dictation$/i,
-  transcribeAndSend: /^Transcribe and send$/i, // NEVER click in Wispr
+  transcribeAndSend: /^Transcribe and send$/i, // NEVER click in wispr
   transcribing: /^Transcribing dictation$/i
 };
 
@@ -560,7 +560,7 @@ async function ensureHighestThinkingEffort(page, owner) {
 async function clickDictationControl(page, kind, timeout = 4000) {
   const re = DICTATION_LABELS[kind];
   if (!re) throw new Error(`Unknown dictation control kind: ${kind}`);
-  if (kind === 'transcribeAndSend') throw new Error('Wispr is forbidden from clicking transcribeAndSend');
+  if (kind === 'transcribeAndSend') throw new Error('wispr is forbidden from clicking transcribeAndSend');
 
   const controls = page.locator('button[aria-label], [role="button"][aria-label]');
   const count = await controls.count();
