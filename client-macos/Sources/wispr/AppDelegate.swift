@@ -29,6 +29,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var hotKey: HotKeyManager!
     private var settingsWindow: NSWindow?
     private var historyWindow: NSWindow?
+    #if WISPR_TALK && canImport(LiveKit)
+    private var talkWindow: NSWindow?
+    private let talk = TalkSession()
+    #endif
     private var cancellables = Set<AnyCancellable>()
     private var idleWork: DispatchWorkItem?
     private var retrying = false
@@ -132,6 +136,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let menu = NSMenu()
         toggleItem = NSMenuItem(title: "Start Dictation", action: #selector(toggleFromMenu), keyEquivalent: "")
         menu.addItem(toggleItem)
+        #if WISPR_TALK && canImport(LiveKit)
+        menu.addItem(NSMenuItem(title: "Talk…", action: #selector(showTalk), keyEquivalent: ""))
+        #endif
         menu.addItem(.separator())
         serverStatusItem = NSMenuItem(title: "Server: checking…", action: nil, keyEquivalent: "")
         serverStatusItem.isEnabled = false
@@ -205,6 +212,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Log.log("pending: discarded all pending recordings")
     }
     @objc private func copyLastAction() {
+        #if WISPR_TALK && canImport(LiveKit)
+        guard !talk.active, !appState.isBusy else { return }
+        #endif
         guard !appState.lastTranscript.isEmpty else { return }
         TextInserter.copy(appState.lastTranscript)
         appState.phase = .copied
@@ -233,6 +243,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func startRecording() {
+        #if WISPR_TALK && canImport(LiveKit)
+        guard !talk.active else { return }
+        #endif
         if retrying {
             Log.log("record: ignored; pending retry in progress")
             return
@@ -651,6 +664,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func retryPending(auto: Bool) {
+        #if WISPR_TALK && canImport(LiveKit)
+        guard !talk.active else { return }
+        #endif
         guard !retrying, !appState.isBusy, appState.pendingCount > 0 else { return }
         retrying = true
         let restorePhase = appState.phase
@@ -728,6 +744,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     // MARK: - Windows
 
+    #if WISPR_TALK && canImport(LiveKit)
+    @objc private func showTalk() {
+        if talkWindow == nil {
+            let view = TalkPanel(session: talk) { [weak self] in
+                guard let self else { return false }
+                return !self.appState.isBusy && !self.startingRecording && !self.retrying
+            }
+            talkWindow = makeWindow(title: "wispr Talk", content: view)
+            talkWindow?.delegate = talk
+            talkWindow?.isRestorable = false
+        }
+        present(talkWindow)
+    }
+    #endif
+
     @objc private func showSettings() {
         if settingsWindow == nil {
             let view = SettingsView(
@@ -763,11 +794,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Put text on the clipboard, dismiss our windows, and paste into whatever regains focus.
     private func pasteAfterFocus(_ text: String) {
+        #if WISPR_TALK && canImport(LiveKit)
+        guard !talk.active else { return }
+        #endif
         guard !text.isEmpty else { return }
         historyWindow?.orderOut(nil)
         let snapshot = PasteboardSnapshot.capture()
         TextInserter.copy(text)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+            #if WISPR_TALK && canImport(LiveKit)
+            guard !self.talk.active else {
+                snapshot.restore(ifPasteboardStillContains: text)
+                return
+            }
+            #endif
             TextInserter.pasteKeystroke()
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
                 snapshot.restore(ifPasteboardStillContains: text)
