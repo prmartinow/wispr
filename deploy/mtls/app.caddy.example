@@ -1,0 +1,27 @@
+# Dedicated host example. Keep the actual certificate and credentials outside Git.
+# Restrict access to the proxy administration endpoint and its saved configuration.
+{$WISPR_PUBLIC_HOST} {
+    tls {
+        client_auth {
+            mode require_and_verify
+            trusted_ca_cert_file {$WISPR_DEVICE_CERT}
+        }
+    }
+
+    @device {
+        expression `{http.request.tls.client.fingerprint} == "{$WISPR_DEVICE_SHA256}"`
+        path /v1/app/ready /v1/app/dictate /v1/app/voice
+    }
+    handle @device {
+        request_body {
+            max_size 9000000
+        }
+        reverse_proxy 127.0.0.1:8092 {
+            header_up -Cookie
+            header_up Authorization "Bearer {$WISPR_APP_TOKEN}"
+        }
+    }
+    handle {
+        respond 403
+    }
+}
