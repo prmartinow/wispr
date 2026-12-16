@@ -123,8 +123,7 @@ internal fun TalkScreen(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.Center,
                         ) {
-                            if (agent) VoiceOrb(session, Modifier.size(diameter))
-                            else DictationWave(dictation, Modifier.fillMaxWidth().height(diameter))
+                            VoiceOrb(session, dictation, Modifier.size(diameter))
                             Spacer(Modifier.height(18.dp))
                             val heading = when {
                                 permissionDenied -> "Allow microphone"
