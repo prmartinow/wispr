@@ -9,6 +9,19 @@ unset WISPR_SIGNING_KEYCHAIN_PASSWORD
 
 CONFIG="${1:-release}"
 TALK="${WISPR_BUILD_TALK:-0}"
+ORIGIN="${WISPR_PUBLIC_ORIGIN:-}"
+unset WISPR_PUBLIC_ORIGIN
+if [[ "$TALK" == 1 && -n "$ORIGIN" ]]; then
+  ORIGIN="${ORIGIN%/}"
+  label='[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?'
+  pattern="^https://$label([.]$label)*(:443|:8443)?$"
+  host="${ORIGIN#https://}"
+  host="${host%%:*}"
+  if [[ ! "$ORIGIN" =~ $pattern || ${#host} -gt 253 ]]; then
+    echo "WISPR_PUBLIC_ORIGIN must be an HTTPS origin on port 443 or 8443." >&2
+    exit 2
+  fi
+fi
 if [[ "$TALK" == 1 ]]; then
   # Keep Talk's SwiftPM graph and binary artifacts separate from dictation-only builds.
   swift build -c "$CONFIG" --scratch-path .build/talk \
@@ -24,15 +37,17 @@ APP="wispr.app"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/wispr"
-[ -f assets/AppIcon.icns ] && cp assets/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
+if [[ "$TALK" != 1 && -f assets/AppIcon.icns ]]; then
+  cp assets/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
+fi
 
 cat > "$APP/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <key>CFBundleName</key><string>wispr</string>
-  <key>CFBundleDisplayName</key><string>wispr</string>
+  <key>CFBundleName</key><string>WISPR</string>
+  <key>CFBundleDisplayName</key><string>WISPR</string>
   <key>CFBundleIdentifier</key><string>xyz.p12w.wispr</string>
   <key>CFBundleVersion</key><string>0.1</string>
   <key>CFBundleShortVersionString</key><string>0.1</string>
@@ -41,16 +56,21 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>NSMicrophoneUsageDescription</key>
-  <string>wispr records your voice so it can be transcribed by your dictation server.</string>
+  <string>WISPR records your voice so it can be transcribed by your dictation server.</string>
   <key>NSLocalNetworkUsageDescription</key>
-  <string>wispr connects to your local dictation server on your private network.</string>
+  <string>WISPR connects to your local dictation server on your private network.</string>
 </dict>
 </plist>
 PLIST
 
 if [[ "$TALK" == 1 ]]; then
+  if [[ -n "$ORIGIN" ]]; then
+    plutil -insert WISPR_PUBLIC_ORIGIN -string "$ORIGIN" "$APP/Contents/Info.plist"
+  fi
+  swift assets/make-icon.swift .build/talk/AppIcon.iconset
+  iconutil -c icns .build/talk/AppIcon.iconset -o "$APP/Contents/Resources/AppIcon.icns"
   plutil -replace NSMicrophoneUsageDescription -string \
-    'wispr uses your microphone for dictation and live voice conversations.' "$APP/Contents/Info.plist"
+    'WISPR uses your microphone for dictation and live voice conversations.' "$APP/Contents/Info.plist"
   # SwiftPM selects the macOS slice. Only embed linked dynamic frameworks, never static archives.
   mkdir -p "$APP/Contents/Frameworks"
   linked="$(xcrun otool -L "$BIN" | awk -F/ '$1 ~ /@rpath$/ && $2 ~ /\.framework$/ {print $2}' | sort -u)"
@@ -97,7 +117,7 @@ if [[ "$TALK" == 1 ]]; then
 fi
 
 echo "Built $APP"
-echo "Run:   open ./$APP   (configure the server in Settings, or seed once via"
+echo "Run:   open ./$APP   (configure Dictation settings, or seed once via"
 echo "       WISPR_SERVER_URL / WISPR_TOKEN env on first launch - token goes to private app support)"
-echo "Logs:  ~/Library/Logs/wispr/wispr.log  (or menu → Reveal Log in Finder)"
+echo "Logs:  ~/Library/Logs/wispr/wispr.log  (or menu → Show log in Finder)"
 echo "Grant Microphone + Accessibility when prompted (Accessibility = global hotkey + paste)."

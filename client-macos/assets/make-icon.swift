@@ -1,37 +1,35 @@
 import AppKit
 
-// Renders the Wispr app icon (1024×1024 master PNG): a violet-gradient squircle with a white
-// soundwave glyph. Usage: swift make-icon.swift <out.png>
-let S = 1024.0
-let out = CommandLine.arguments.count > 1 ? CommandLine.arguments[1] : "/tmp/wispr-icon-1024.png"
-
-let img = NSImage(size: NSSize(width: S, height: S))
-img.lockFocus()
-NSGraphicsContext.current?.imageInterpolation = .high
-
-let inset = 86.0
-let rect = NSRect(x: inset, y: inset, width: S - 2 * inset, height: S - 2 * inset)
-let squircle = NSBezierPath(roundedRect: rect, xRadius: 196, yRadius: 196)
-let gradient = NSGradient(colors: [
-    NSColor(srgbRed: 0.40, green: 0.34, blue: 0.95, alpha: 1),
-    NSColor(srgbRed: 0.63, green: 0.29, blue: 0.92, alpha: 1),
-])!
-gradient.draw(in: squircle, angle: -60)
-
-let cfg = NSImage.SymbolConfiguration(pointSize: 470, weight: .semibold)
-if let base = NSImage(systemSymbolName: "waveform", accessibilityDescription: nil)?
-    .withSymbolConfiguration(cfg) {
-    let glyph = NSImage(size: base.size)
-    glyph.lockFocus()
-    base.draw(in: NSRect(origin: .zero, size: base.size))
-    NSColor.white.set()
-    NSRect(origin: .zero, size: base.size).fill(using: .sourceAtop)
-    glyph.unlockFocus()
-    glyph.draw(in: NSRect(x: (S - base.size.width) / 2, y: (S - base.size.height) / 2,
-                          width: base.size.width, height: base.size.height))
+// Generate a native macOS icon set for the dual-mode build from the five WISPR bars.
+let directory = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
+try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+for points in [16, 32, 128, 256, 512] {
+    for scale in [1, 2] {
+        let pixels = points * scale
+        let image = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: pixels, pixelsHigh: pixels,
+                                     bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                     colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+        NSGraphicsContext.saveGraphicsState()
+        let context = NSGraphicsContext(bitmapImageRep: image)!
+        NSGraphicsContext.current = context
+        let unit = CGFloat(pixels) / 108
+        context.cgContext.scaleBy(x: unit, y: unit)
+        context.cgContext.clear(CGRect(x: 0, y: 0, width: 108, height: 108))
+        NSColor(srgbRed: 9/255, green: 13/255, blue: 28/255, alpha: 1).setFill()
+        NSBezierPath(roundedRect: NSRect(x: 9, y: 9, width: 90, height: 90), xRadius: 21, yRadius: 21).fill()
+        let mint = NSColor(srgbRed: 141/255, green: 1, blue: 226/255, alpha: 1)
+        let sky = NSColor(srgbRed: 90/255, green: 228/255, blue: 1, alpha: 1)
+        let lilac = NSColor(srgbRed: 152/255, green: 175/255, blue: 1, alpha: 1)
+        let heights: [CGFloat] = [18.5, 34.5, 52.5, 32.5, 18.5]
+        for (index, color) in [mint, mint, sky, lilac, lilac].enumerated() {
+            color.setFill()
+            let height = heights[index]
+            let bar = NSRect(x: 27.75 + CGFloat(index) * 11.5, y: 54 - height / 2, width: 6.5, height: height)
+            NSBezierPath(roundedRect: bar, xRadius: 3.25, yRadius: 3.25).fill()
+        }
+        NSGraphicsContext.restoreGraphicsState()
+        let suffix = scale == 2 ? "@2x" : ""
+        let file = directory.appendingPathComponent("icon_\(points)x\(points)\(suffix).png")
+        try image.representation(using: .png, properties: [:])!.write(to: file)
+    }
 }
-img.unlockFocus()
-
-let rep = NSBitmapImageRep(data: img.tiffRepresentation!)!
-try! rep.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: out))
-print("wrote \(out)")
