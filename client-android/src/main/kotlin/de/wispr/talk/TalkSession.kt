@@ -9,6 +9,9 @@ import io.livekit.android.LiveKit
 import io.livekit.android.LiveKitOverrides
 import io.livekit.android.events.RoomEvent
 import io.livekit.android.room.Room
+import io.livekit.android.room.participant.Participant
+import io.livekit.android.room.track.AudioTrack
+import io.livekit.android.room.track.Track
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -43,6 +46,7 @@ internal class TalkSession(private val app: Context, private val scope: Coroutin
         private set
     private var room: Room? = null
     private var session: Job? = null
+    private val meter = VoiceMeter()
 
     fun start(settings: Settings) {
         if (session != null) return
@@ -84,6 +88,8 @@ internal class TalkSession(private val app: Context, private val scope: Coroutin
                         throw TalkFailure(DISCONNECTED)
                     is RoomEvent.ParticipantDisconnected ->
                         if (event.participant.identity?.value == AGENT) throw TalkFailure(DISCONNECTED)
+                    is RoomEvent.TrackSubscribed, is RoomEvent.TrackUnsubscribed,
+                    is RoomEvent.TrackMuted, is RoomEvent.TrackUnmuted -> updateMeter()
                     is RoomEvent.DataReceived -> {
                         val sender = event.participant?.identity?.value ?: event.participantIdentity
                         if (sender != AGENT || event.topic != "wispr.talk" || event.data.size > 4096) return@first false
@@ -100,7 +106,7 @@ internal class TalkSession(private val app: Context, private val scope: Coroutin
                                     "speaking" -> Phase.Speaking
                                     else -> Phase.Listening
                                 }
-                                if (phase != Phase.Connecting && phase != Phase.Waiting) phase = next
+                                if (phase != Phase.Connecting && phase != Phase.Waiting) showTurn(next)
                             }
                         }
                     }
@@ -120,7 +126,7 @@ internal class TalkSession(private val app: Context, private val scope: Coroutin
             }
         }
         phase = Phase.Waiting
-        if (withTimeout(20_000) { ready.await() } && listener.isActive) phase = next
+        if (withTimeout(20_000) { ready.await() } && listener.isActive) showTurn(next)
         listener.join()
     }
 
@@ -141,6 +147,7 @@ internal class TalkSession(private val app: Context, private val scope: Coroutin
         val parent = session ?: return
         if (changingMic || phase == Phase.Connecting) return
         changingMic = true
+        updateMeter()
         val enable = muted
         scope.launch(parent) {
             try {
@@ -151,17 +158,30 @@ internal class TalkSession(private val app: Context, private val scope: Coroutin
             } catch (_: Exception) {
                 if (room === active) stop("Couldn’t switch the microphone. The call ended for privacy. Try again.")
             } finally {
-                if (room === active) changingMic = false
+                if (room === active) {
+                    changingMic = false
+                    updateMeter()
+                }
             }
         }
     }
 
-    fun level(): Float {
-        val active = room ?: return 0f
-        val local = if (muted) 0f else active.localParticipant.audioLevel
-        val remote = active.remoteParticipants.values.firstOrNull { it.identity?.value == AGENT }
-        return maxOf(local, remote?.audioLevel ?: 0f).coerceIn(0f, 1f)
+    private fun showTurn(next: Phase) {
+        phase = next
+        updateMeter()
     }
+
+    private fun updateMeter() {
+        val speaker = when (phase) {
+            Phase.Listening -> if (muted || changingMic) null else room?.localParticipant
+            Phase.Speaking -> room?.remoteParticipants?.get(Participant.Identity(AGENT))
+            else -> null
+        }
+        val mic = speaker?.getTrackPublication(Track.Source.MICROPHONE)
+        meter.follow(mic?.takeUnless { it.muted }?.track as? AudioTrack)
+    }
+
+    fun level(): Float = meter.level()
 
     fun stop(hint: String? = null) = finish(hint, cancelAttempt = true)
 
@@ -170,6 +190,7 @@ internal class TalkSession(private val app: Context, private val scope: Coroutin
         val active = room
         session = null
         room = null
+        meter.follow(null)
         // The attempt's own finally block only needs to stop pending mic changes.
         if (cancelAttempt) job?.cancel() else job?.cancelChildren()
         try {
