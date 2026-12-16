@@ -3,6 +3,13 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose") version "2.4.21"
 }
 
+// Set the public HTTPS origin at packaging time. Never ship service credentials.
+val origin = providers.gradleProperty("wisprOrigin").orElse("").get().trimEnd('/')
+val loopback = origin.matches(Regex("http://127[.]0[.]0[.]1:[0-9]{1,5}"))
+require(origin.isEmpty() || loopback || origin.matches(Regex("https://[a-zA-Z0-9.-]+(:[0-9]{1,5})?"))) {
+    "Set wisprOrigin to an HTTPS origin without a path"
+}
+
 android {
     namespace = "de.wispr.talk"
     compileSdk { version = release(37) { minorApiLevel = 1 } }
@@ -12,8 +19,14 @@ android {
         applicationId = "de.wispr.talk"
         minSdk = 26
         targetSdk = 37
-        versionCode = 1
-        versionName = "0.1"
+        versionCode = 2
+        versionName = "0.2"
+        buildConfigField("String", "PUBLIC_ORIGIN", "\"$origin\"")
+    }
+    buildTypes {
+        release {
+            if (loopback) buildConfigField("String", "PUBLIC_ORIGIN", "\"\"")
+        }
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
