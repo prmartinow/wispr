@@ -170,7 +170,7 @@ internal fun TalkScreen(
                         permissionDenied -> Action("Android settings", onPermission)
                         !agent && dictation.canRetry -> {
                             TextButton(onClick = dictation::clear) { Text("Discard recording", color = Ash) }
-                            Action("Retry transcription", dictation::retry)
+                            Action(if (dictation.quiet) "Send anyway" else "Retry transcription", dictation::retry)
                         }
                         else -> Action(if (error != null) "Try again" else if (agent) "Start conversation"
                             else "Start dictation", onStart) { Mic() }

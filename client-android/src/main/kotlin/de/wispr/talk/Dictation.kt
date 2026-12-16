@@ -23,7 +23,9 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
-// Activity-owned. Only the recorder loop and WAV encoding run off the main thread.
+internal const val NO_TRANSCRIPT = "No transcript came back. Retry this recording."
+
+// Activity-owned. Recording and WAV processing run off the main thread.
 internal class Dictation(
     private val scope: CoroutineScope,
     private val transcribe: suspend (ByteArray) -> String,
@@ -39,6 +41,8 @@ internal class Dictation(
     var started by mutableLongStateOf(0L)
         private set
     var canRetry by mutableStateOf(false)
+        private set
+    var quiet by mutableStateOf(false)
         private set
 
     private val mic = Mutex()
@@ -63,6 +67,7 @@ internal class Dictation(
         processing = false
         pending = null
         canRetry = false
+        quiet = false
         error = null
         started = 0L
     }
@@ -100,10 +105,13 @@ internal class Dictation(
                     error = "No audio captured. Record again."
                     return@launch
                 }
-                val result = transcribe(wav).trim()
+                val result = requestTranscript(wav, retry != null, transcribe)
                 ensureActive()
-                if (result.isEmpty()) error = "No speech detected. Record again."
-                else text = result
+                if (result == null) {
+                    quiet = true
+                    throw TalkFailure("No sound detected.")
+                }
+                text = result
             } catch (e: Exception) {
                 ensureActive() // Never restore a cancelled take, even if a request failed late.
                 pending = wav
@@ -126,6 +134,17 @@ internal class Dictation(
         task = attempt
         attempt.start()
     }
+}
+
+// A null result means the recording stayed on this device. A manual retry
+// always sends the same unmodified recording, even when it was very quiet.
+internal suspend fun requestTranscript(
+    original: ByteArray,
+    retry: Boolean,
+    transcribe: suspend (ByteArray) -> String,
+): String? {
+    if (!retry && withContext(Dispatchers.Default) { DictationWav.isQuiet(original) }) return null
+    return transcribe(original).trim().ifEmpty { throw TalkFailure(NO_TRANSCRIPT) }
 }
 
 private class Take {
@@ -185,12 +204,30 @@ private class Take {
 internal object DictationWav {
     const val RATE = 48_000
     private const val SECONDS = 90
+    private const val HEADER_BYTES = 44
     const val MAX_MS = SECONDS * 1000L
     const val MAX_BYTES = SECONDS * RATE * 2
 
+    // Compare 20 ms RMS against ~-60 dBFS using squared samples. A single
+    // louder frame, even a partial final one, preserves the entire recording.
+    fun isQuiet(wav: ByteArray): Boolean {
+        if (wav.size <= HEADER_BYTES || wav.size % 2 != 0) return false
+        val pcm = ByteBuffer.wrap(wav, HEADER_BYTES, wav.size - HEADER_BYTES).order(ByteOrder.LITTLE_ENDIAN)
+        while (pcm.hasRemaining()) {
+            val count = minOf(RATE / 50, pcm.remaining() / 2)
+            var power = 0L
+            repeat(count) {
+                val sample = pcm.short.toInt()
+                power += sample * sample
+            }
+            if (power > count * 32L * 32) return false
+        }
+        return true
+    }
+
     fun encode(pcm: ByteArray, bytes: Int): ByteArray {
         require(bytes in 2..minOf(MAX_BYTES, pcm.size) && bytes % 2 == 0)
-        return ByteBuffer.allocate(44 + bytes).order(ByteOrder.LITTLE_ENDIAN).apply {
+        return ByteBuffer.allocate(HEADER_BYTES + bytes).order(ByteOrder.LITTLE_ENDIAN).apply {
             put("RIFF".toByteArray()).putInt(36 + bytes).put("WAVEfmt ".toByteArray())
             putInt(16).putShort(1).putShort(1) // PCM, mono
             putInt(RATE).putInt(RATE * 2).putShort(2).putShort(16)

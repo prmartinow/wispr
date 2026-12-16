@@ -86,7 +86,7 @@ internal object TalkApi {
             .addFormDataPart("audio", "voice.wav", wav.toRequestBody("audio/wav".toMediaType()))
             .build()
         return post("dictate", body).opt("text") as? String
-            ?: throw TalkFailure("Couldn’t read the transcript. Try again.")
+            ?: throw TalkFailure(NO_TRANSCRIPT)
     }
 
     private suspend fun post(action: String, body: RequestBody): JSONObject = withContext(Dispatchers.IO) {
@@ -106,7 +106,7 @@ internal object TalkApi {
 
                 override fun onResponse(call: Call, response: Response) {
                     try {
-                        continuation.resume(response.use(::readResult))
+                        continuation.resume(response.use { readResult(it, action) })
                     } catch (e: Exception) {
                         continuation.resumeWithException(e as? TalkFailure
                             ?: TalkFailure("Couldn’t read the response. Try again."))
@@ -116,7 +116,8 @@ internal object TalkApi {
         }
     }
 
-    private fun readResult(response: Response): JSONObject {
+    internal fun readResult(response: Response, action: String): JSONObject {
+        if (action == "dictate" && response.code == 504) throw TalkFailure(NO_TRANSCRIPT)
         when (response.code) {
             200 -> Unit
             401, 403 -> throw TalkFailure("This device hasn’t been approved for WISPR.")
@@ -126,6 +127,8 @@ internal object TalkApi {
         }
         val source = checkNotNull(response.body).source()
         check(!source.request(256 * 1024L))
-        return JSONObject(source.readUtf8())
+        val json = source.readUtf8()
+        if (action == "dictate" && json.isBlank()) throw TalkFailure(NO_TRANSCRIPT)
+        return JSONObject(json)
     }
 }
