@@ -94,6 +94,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             .sink { [weak self] phase in self?.renderMenuBar(phase) }
             .store(in: &cancellables)
 
+        #if WISPR_TALK && canImport(LiveKit)
+        talk.objectWillChange.receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                guard let self else { return }
+                self.renderMenuBar(self.appState.phase)
+            }
+            .store(in: &cancellables)
+        #endif
         renderMenuBar(.idle)
         hud.show() // persistent
     }
@@ -134,10 +142,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func setupStatusItem() {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         let menu = NSMenu()
-        toggleItem = NSMenuItem(title: "Start Dictation", action: #selector(toggleFromMenu), keyEquivalent: "")
+        toggleItem = NSMenuItem(title: "Dictation", action: #selector(toggleFromMenu), keyEquivalent: "")
         menu.addItem(toggleItem)
         #if WISPR_TALK && canImport(LiveKit)
-        menu.addItem(NSMenuItem(title: "Talk…", action: #selector(showTalk), keyEquivalent: ""))
+        menu.addItem(NSMenuItem(title: "Voice agent…", action: #selector(showTalk), keyEquivalent: ""))
         #endif
         menu.addItem(.separator())
         serverStatusItem = NSMenuItem(title: "Server: checking…", action: nil, keyEquivalent: "")
@@ -149,23 +157,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         discardPendingItem = NSMenuItem(title: "Discard pending", action: #selector(discardPendingAction), keyEquivalent: "")
         discardPendingItem.isHidden = true
         menu.addItem(discardPendingItem)
-        pasteLastItem = NSMenuItem(title: "Copy Last Transcript", action: #selector(copyLastAction), keyEquivalent: "")
+        pasteLastItem = NSMenuItem(title: "Copy last transcript", action: #selector(copyLastAction), keyEquivalent: "")
         pasteLastItem.isHidden = true
         menu.addItem(pasteLastItem)
         menu.addItem(.separator())
         menu.addItem(NSMenuItem(title: "History…", action: #selector(showHistory), keyEquivalent: ""))
-        menu.addItem(NSMenuItem(title: "Settings…", action: #selector(showSettings), keyEquivalent: ","))
-        menu.addItem(NSMenuItem(title: "Reveal Log in Finder", action: #selector(revealLog), keyEquivalent: ""))
+        menu.addItem(NSMenuItem(title: "Dictation settings…", action: #selector(showSettings), keyEquivalent: ","))
+        menu.addItem(NSMenuItem(title: "Show log in Finder", action: #selector(revealLog), keyEquivalent: ""))
         menu.addItem(.separator())
-        menu.addItem(NSMenuItem(title: "Quit wispr", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
+        menu.addItem(NSMenuItem(title: "Quit WISPR", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
         statusItem.menu = menu
         updateToggleTitle()
     }
 
     private func updateToggleTitle() {
         let shortcut = KeyName.describe(keyCode: settings.hotKeyCode, modifiers: settings.modifierFlags)
-        let verb = settings.activation == .pushToTalk ? "Hold to Talk" : "Start / Stop Dictation"
-        toggleItem.title = "\(verb)  (\(shortcut))"
+        let hint = settings.activation == .pushToTalk ? "hold \(shortcut)" : shortcut
+        toggleItem.title = "Dictation   (\(hint))"
     }
 
     private func refreshMenu() {
@@ -194,7 +202,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case .available:    (symbol, tint) = ("doc.text.fill", .systemYellow)
         case .error:        (symbol, tint) = ("exclamationmark.triangle.fill", .systemOrange)
         }
-        let image = NSImage(systemSymbolName: symbol, accessibilityDescription: "wispr")
+        #if WISPR_TALK && canImport(LiveKit)
+        if talk.active {
+            let mic = talk.muted ? "mic.slash.fill" : "phone.fill"
+            button.image = NSImage(systemSymbolName: mic, accessibilityDescription: "WISPR · Voice agent")
+            button.contentTintColor = talk.muted ? .systemOrange : .systemMint
+            return
+        }
+        #endif
+        let image = NSImage(systemSymbolName: symbol, accessibilityDescription: "WISPR")
         image?.isTemplate = (tint == nil)
         button.image = image
         button.contentTintColor = tint
@@ -751,7 +767,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 guard let self else { return false }
                 return !self.appState.isBusy && !self.startingRecording && !self.retrying
             }
-            talkWindow = makeWindow(title: "wispr Talk", content: view)
+            talkWindow = makeWindow(title: "WISPR · Voice agent", content: view)
+            talkWindow?.appearance = NSAppearance(named: .darkAqua)
+            talkWindow?.titlebarAppearsTransparent = true
+            talkWindow?.backgroundColor = NSColor(Color(wispr: 0x090D1C))
             talkWindow?.delegate = talk
             talkWindow?.isRestorable = false
         }
@@ -765,7 +784,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 settings: settings,
                 onHotKeyChange: { [weak self] in self?.reconfigureHotKey() },
                 setHotKeyEnabled: { [weak self] on in self?.hotKey.setEnabled(on) })
-            settingsWindow = makeWindow(title: "wispr Settings", content: view)
+            settingsWindow = makeWindow(title: "WISPR · Dictation settings", content: view)
         }
         present(settingsWindow)
     }
@@ -773,7 +792,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func showHistory() {
         if historyWindow == nil {
             let view = HistoryView(history: history, onPaste: { [weak self] text in self?.pasteAfterFocus(text) })
-            historyWindow = makeWindow(title: "History", content: view)
+            historyWindow = makeWindow(title: "WISPR · History", content: view)
         }
         present(historyWindow)
     }

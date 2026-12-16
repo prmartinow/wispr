@@ -1,19 +1,19 @@
-# client-macos
+# WISPR for macOS
 
-SwiftUI/AppKit menu-bar + Dock dictation client. Records mic audio → `POST /transcribe` on the
-home server → pastes the returned text into the focused app. Builds against
-[`../contract/transcribe.md`](../contract/transcribe.md).
+Choose **Dictation** from the menu bar or use the global shortcut. WISPR sends the
+recording to your configured [dictation server](../contract/transcribe.md) and pastes
+the transcript into the focused app. The optional build adds **Voice agent…**.
 
 ## Build & run
 ```sh
 cd client-macos
 ./scripts/package_app.sh        # -> wispr.app (Info.plist, app icon, stable local signing)
-open ./wispr.app              # configure server/token in Settings (gear), or seed via env:
+open ./wispr.app              # configure in Dictation settings or seed via env
 # WISPR_SERVER_URL=https://wispr.local:8443 \
 # WISPR_TOKEN=replace-me \
 #   open ./wispr.app
 ```
-Set the server URL in Settings or seed it once with `WISPR_SERVER_URL`. The token and client
+Set the server URL in Dictation settings or seed it once with `WISPR_SERVER_URL`. The token and client
 mTLS files are stored under `~/Library/Application Support/wispr` with private permissions.
 
 New builds create a local signing identity and save its random keychain password in
@@ -22,49 +22,51 @@ An existing unlocked identity works automatically. If an older keychain is locke
 unlock it in Keychain Access or supply `WISPR_SIGNING_KEYCHAIN_PASSWORD` privately
 for the build. Ad-hoc signing can require granting microphone and Accessibility access again.
 
-## Optional Talk build
+## Optional voice agent
 
-The default build keeps dictation independent of LiveKit. To include Talk, use Xcode 26 or
-newer with Swift 6.2 and [LiveKit Swift 2.21.0](https://github.com/livekit/client-sdk-swift/releases/tag/2.21.0).
-Run these commands from `client-macos`.
+The default build has no LiveKit dependency. To add voice, use Xcode 26 or newer
+with Swift 6.2 and [LiveKit Swift 2.21.0](https://github.com/livekit/client-sdk-swift/releases/tag/2.21.0).
+Run these commands from `client-macos`, replacing the example origin with the approved host.
 
 ```sh
-WISPR_BUILD_TALK=1 ./scripts/package_app.sh
+WISPR_BUILD_TALK=1 WISPR_PUBLIC_ORIGIN=https://voice.example.org ./scripts/package_app.sh
 open ./wispr.app
 ```
 
-Open **Talk…** from the menu bar, enter the HTTPS origin of the [Talk service](../talk/)
-and its separate bearer token without the `Bearer` prefix. Choose **Start** and wait for
-**Listening**. The microphone publishes while the call connects. Phonic processes your
-voice and may retain audio and transcripts. Use **Mute** to silence your microphone.
-Choose **End** or close the window to disconnect.
+The packaged HTTPS origin must match a host already configured for client certificates
+(port 443 or 8443). Without a matching origin the voice window stays offline. The
+app requests a [room](../talk/) with an empty `POST /v1/app/room` using the existing
+mTLS identity. It blocks redirects and sends no dictation token. The server must
+authorize this device separately. Packaging the app grants no access.
 
-The Talk token stays in memory for the request. Re-enter it for each call. Talk bypasses
-dictation history, clipboard insertion and the retry queue. Dictation and retries are
-blocked while the call is connecting, active or ending.
+Open **Voice agent…** and choose **Start**. The microphone turns on while the call
+connects. Wait for **Listening**, then speak. Phonic processes your voice and may
+retain audio and transcripts. **Mute** silences your microphone. **End** or closing
+the window disconnects. The orb follows participant audio levels and respects Reduce
+Motion. Calls bypass history, paste and queued dictation retries. Dictation and retries
+pause during a call.
 
-This optional build has not been compiled or run on macOS yet. Before a demo, verify
-two-way audio and mute, close the window during a call, then test normal dictation.
+This optional build has not yet been compiled or run on macOS. Check signing, audio
+in both directions, muting, closing the window and resuming dictation before use.
 
 ## GUI
 - **Floating HUD pill** (bottom-center, always-on-top, non-activating so it never steals focus):
   live **waveform** while recording → **"transcribing…"** during the wait → brief **"inserted"** / error.
 - **Menu-bar state machine**: `waveform` idle → `mic.fill` (red) recording → `waveform` (yellow)
   transcribing → green check / orange error.
-- **Dock icon**: wispr is Dock-visible and can be pinned; clicking it reopens Settings when no
-  wispr window is visible.
-- **Settings** window: server URL, bearer token, **activation mode**, global **shortcut** (click to
-  record a new combo), **microphone** picker, and a **Test connection** button (`/healthz`).
+- **Dock icon** — Click WISPR to reopen Dictation settings when no window is visible.
+- **Dictation settings** — Set the server URL, bearer token, **activation mode**, global **shortcut** (click to
+  record a new combo) and **microphone**. Choose **Test connection** to check `/healthz`.
 - **History** window: recent transcripts (persisted), **Copy** or **Paste** (re-insert into the last app).
 
-## Activation (configurable in Settings)
+## Activation in Dictation settings
 - **Toggle** — press the shortcut to start, press again to stop.
 - **Push-to-talk** — hold the shortcut to record, release to send.
-- Default shortcut: **⌘⇧1** (⌘⌥Space collides with Finder's "Search This Mac"). Rebind in Settings.
+- Default shortcut: **⌘⇧1** (⌘⌥Space collides with Finder's "Search This Mac"). Rebind in Dictation settings.
 
 ## Permissions (first run)
-- **Microphone** — prompted on first record (`NSMicrophoneUsageDescription` in the bundle).
-- **Accessibility** — System Settings ▸ Privacy & Security ▸ Accessibility, enable `wispr`
+- **Microphone** — prompted on first launch (`NSMicrophoneUsageDescription` in the bundle).
+- **Accessibility** — System Settings ▸ Privacy & Security ▸ Accessibility, enable **WISPR**
   (needed for the **global hotkey** monitor and to synthesize ⌘V into other apps).
 
 ## Files
@@ -82,3 +84,4 @@ two-way audio and mute, close the window during a call, then test normal dictati
 | `TextInserter.swift` | pasteboard + synthesized ⌘V |
 | `HUD.swift` | floating pill panel + waveform view |
 | `SettingsView.swift` / `HistoryView.swift` | SwiftUI windows |
+| `Talk.swift` / `VoiceOrb.swift` | optional voice session, controls and animated orb |
