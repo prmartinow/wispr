@@ -22,13 +22,14 @@ import okhttp3.OkHttpClient
 // key and changing the packaged service origin creates a new identity.
 internal object DeviceIdentity {
     private const val STORE = "AndroidKeyStore"
-    private val alias = "wispr-" + BuildConfig.PUBLIC_ORIGIN
+    private val alias = "wispr-tls-" + BuildConfig.PUBLIC_ORIGIN
     private val keys by lazy {
         val store = KeyStore.getInstance(STORE).apply { load(null) }
         if (!store.containsAlias(alias)) {
             val params = KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_SIGN)
                 .setAlgorithmParameterSpec(ECGenParameterSpec("secp256r1"))
-                .setDigests(KeyProperties.DIGEST_SHA256, KeyProperties.DIGEST_SHA384, KeyProperties.DIGEST_SHA512)
+                // TLS hashes its own transcript and asks Keystore to sign that digest.
+                .setDigests(KeyProperties.DIGEST_NONE, KeyProperties.DIGEST_SHA256)
                 .setCertificateSubject(X500Principal("CN=WISPR"))
                 .setCertificateNotAfter(Date(System.currentTimeMillis() + 730L * 86_400_000))
                 .build()
