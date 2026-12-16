@@ -17,31 +17,52 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+
+internal enum class Mode(val label: String) { Dictate("Dictation"), Agent("Voice agent") }
 
 class MainActivity : ComponentActivity() {
     private val session by lazy { TalkSession(applicationContext, lifecycleScope) }
-    private var settings by mutableStateOf<Settings?>(null)
+    private val dictation by lazy { Dictation(lifecycleScope, TalkApi::transcribe) }
+    private var mode by mutableStateOf(Mode.Agent)
     private var permissionDenied by mutableStateOf(false)
-    private var awaitingPermission = false
+    private var awaitingPermission: Mode? = null
 
     private val permission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
-        if (!awaitingPermission || !lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+        val requested = awaitingPermission
+        awaitingPermission = null
+        if (requested != mode || !lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
             return@registerForActivityResult
         }
-        awaitingPermission = false
         permissionDenied = !allowed
-        if (allowed) settings?.let(session::start)
-        else session.stop("Allow microphone access in Android settings, then retry.")
+        if (allowed) begin()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(SystemBarStyle.dark(0), SystemBarStyle.dark(0))
+        val preferences = getSharedPreferences("interface", MODE_PRIVATE)
+        if (preferences.getBoolean("dictation", false)) mode = Mode.Dictate
+        if (BuildConfig.PUBLIC_ORIGIN.startsWith("https://")) {
+            lifecycleScope.launch(Dispatchers.IO) {
+                // A local administrator can enroll this public certificate without
+                // exporting key material or asking for microphone permission.
+                runCatching { noBackupFilesDir.resolve("device.cer").writeBytes(DeviceIdentity.certificate.encoded) }
+            }
+        }
         setContent {
             MaterialTheme(colorScheme = TalkColors) {
                 TalkScreen(
-                    session, settings, permissionDenied,
-                    onSettings = { settings = it; session.stop(); permissionDenied = false },
+                    session, dictation, mode, permissionDenied,
+                    onMode = {
+                        if (idle() && awaitingPermission == null) {
+                            permissionDenied = false
+                            session.stop()
+                            mode = it
+                            preferences.edit().putBoolean("dictation", it == Mode.Dictate).apply()
+                        }
+                    },
                     onPermission = {
                         startActivity(Intent(ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
                     },
@@ -51,21 +72,34 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun idle() = session.phase == Phase.Idle && !dictation.recording && !dictation.processing
+
     private fun start() {
-        val current = settings ?: return
-        if (awaitingPermission || !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return
+        if (!idle() || awaitingPermission != null || !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return
         permissionDenied = false
-        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-            session.start(current)
-        } else {
-            awaitingPermission = true
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) begin()
+        else {
+            awaitingPermission = mode
             permission.launch(Manifest.permission.RECORD_AUDIO)
         }
     }
 
+    private fun begin() {
+        if (!idle()) return
+        if (mode == Mode.Dictate) dictation.start() else session.start()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            permissionDenied = false
+        }
+    }
+
     override fun onStop() {
-        awaitingPermission = false
+        awaitingPermission = null
         if (session.phase != Phase.Idle) session.stop()
+        dictation.cancel()
         super.onStop()
     }
 }

@@ -1,230 +1,322 @@
 package de.wispr.talk
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Intent
 import android.os.SystemClock
+import android.util.Base64
+import android.widget.Toast
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.LocalSaveableStateRegistry
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.foundation.text.input.TextFieldState
-import androidx.compose.foundation.text.input.TextObfuscationMode
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
-import androidx.compose.ui.window.SecureFlagPolicy
 import java.util.Locale
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 
 private val Night = Color(0xFF060B14)
-private val Mint = Color(0xFFB1F9D7)
-private val Ash = Color(0xFFADB8CA)
+private val Mint = Color(0xFF9CFDE0)
+private val Ash = Color(0xFFA2B1C9)
 private val Coral = Color(0xFFFFADA3)
+private val Paper = Color(0xFFF2F6FF)
 internal val TalkColors = darkColorScheme(
-    primary = Mint, onPrimary = Color(0xFF0A3126),
-    background = Night, onBackground = Color(0xFFF3F7F6),
-    surface = Color(0xFF161F2E), onSurface = Color(0xFFF3F7F6),
+    primary = Mint, onPrimary = Color(0xFF062626),
+    background = Night, onBackground = Paper,
+    surface = Color(0xFF172134), onSurface = Paper,
     onSurfaceVariant = Ash, error = Coral,
 )
 
 @Composable
 internal fun TalkScreen(
     session: TalkSession,
-    settings: Settings?,
+    dictation: Dictation,
+    mode: Mode,
     permissionDenied: Boolean,
-    onSettings: (Settings) -> Unit,
+    onMode: (Mode) -> Unit,
     onPermission: () -> Unit,
     onStart: () -> Unit,
 ) {
-    var editing by remember { mutableStateOf(false) }
-    val active = session.phase != Phase.Idle
-    val error = session.error
-    val title = when (session.phase) {
-        Phase.Idle -> when {
-            error != null -> "Call unavailable"
-            settings == null -> "Let’s talk"
-            else -> "Ready to talk"
-        }
-        Phase.Connecting -> "Connecting…"
-        Phase.Waiting -> "Starting voice…"
-        Phase.Listening -> if (session.muted) "Muted" else "Listening"
-        Phase.Thinking -> "Thinking"
-        Phase.Speaking -> "Speaking"
-    }
-    val detail = error ?: when (session.phase) {
-        Phase.Idle -> if (settings == null) "Connect to your wispr server to begin."
-            else "Tap Start to turn on your microphone."
-        Phase.Connecting -> "Joining a private audio room."
-        Phase.Waiting -> "Microphone connected. Waiting for the agent."
-        Phase.Listening -> if (session.muted) "Unmute to speak." else "Go ahead. I’m listening."
-        Phase.Thinking -> "Preparing a reply."
-        Phase.Speaking -> if (session.muted) "Your microphone is muted." else "Speak to interrupt."
-    }
+    var about by remember { mutableStateOf(false) }
+    val agent = mode == Mode.Agent
+    val inCall = session.phase != Phase.Idle
+    val active = inCall || dictation.recording || dictation.processing
+    val transcript = !agent && dictation.text.isNotEmpty()
+    val error = if (agent) session.error else dictation.error
 
     Surface(Modifier.fillMaxSize(), color = Night) {
         Box(Modifier.safeDrawingPadding(), contentAlignment = Alignment.Center) {
             Column(
-                Modifier.widthIn(max = 520.dp).fillMaxSize().padding(horizontal = 24.dp),
+                Modifier.widthIn(max = 510.dp).fillMaxSize().padding(horizontal = 24.dp, vertical = 14.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Row(Modifier.fillMaxWidth().padding(top = 12.dp).heightIn(min = 48.dp),
-                    verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
                     Logo()
                     Spacer(Modifier.width(10.dp))
-                    Text("wispr", fontWeight = FontWeight.Bold, fontSize = 23.sp, letterSpacing = (-1).sp)
-                    Text(" Talk", fontSize = 23.sp, color = Mint, letterSpacing = (-0.6).sp)
+                    Text("WISPR", fontWeight = FontWeight.Bold, fontSize = 21.sp, letterSpacing = 2.sp)
                     Spacer(Modifier.weight(1f))
-                    if (!active) {
-                        IconButton({ editing = true }, Modifier.background(TalkColors.surface, CircleShape)
-                            .semantics { contentDescription = "Connection settings" }) {
-                            Sliders()
-                        }
-                    } else {
+                    if (inCall) {
+                        val muted = session.muted
                         val joining = session.phase == Phase.Connecting
-                        val accent = if (joining) Ash else if (session.muted) Coral else Mint
+                        val accent = if (joining) Ash else if (muted) Coral else Mint
                         Row(Modifier.background(accent.copy(alpha = .09f), CircleShape)
                             .padding(horizontal = 12.dp, vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically) {
                             Box(Modifier.size(6.dp).background(accent, CircleShape))
                             Spacer(Modifier.width(7.dp))
-                            Text(if (session.muted) "Muted" else if (joining) "Joining" else "Mic on",
+                            Text(if (muted) "Muted" else if (joining) "Joining" else "Mic on",
                                 color = accent, fontSize = 14.sp, fontWeight = FontWeight.Medium)
                         }
-                    }
-                }
-                BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
-                    val available = maxHeight
-                    val diameter = minOf(maxWidth, (available * .62f).coerceIn(120.dp, 380.dp))
-                    Column(
-                        Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).heightIn(min = available)
-                            .padding(vertical = 12.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center,
-                    ) {
-                        VoiceOrb(session, Modifier.size(diameter))
-                        Spacer(Modifier.height(12.dp))
-                        Text(title, Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-                            fontSize = 34.sp, lineHeight = 40.sp, fontWeight = FontWeight.SemiBold,
-                            letterSpacing = (-1).sp, textAlign = TextAlign.Center)
-                        Spacer(Modifier.height(10.dp))
-                        Text(detail, Modifier.widthIn(max = 300.dp), color = if (error == null) Ash else Coral,
-                            textAlign = TextAlign.Center, lineHeight = 23.sp, fontSize = 16.sp)
-                        if (permissionDenied) TextButton(onClick = onPermission) { Text("Android settings") }
-                        session.deadline?.let { Countdown(it) }
-                    }
-                }
-                if (active) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        FilledTonalButton(
-                            onClick = session::toggleMic,
-                            enabled = session.phase != Phase.Connecting && !session.changingMic,
-                            modifier = Modifier.weight(1f).heightIn(min = 60.dp),
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-                            colors = ButtonDefaults.filledTonalButtonColors(
-                                containerColor = TalkColors.surface, contentColor = Mint),
-                        ) {
-                            Mic(slashed = !session.muted)
-                            Spacer(Modifier.width(9.dp))
-                            Text(if (session.muted) "Unmute" else "Mute", fontSize = 17.sp)
-                        }
-                        Button({ session.stop() }, Modifier.weight(1f).heightIn(min = 60.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = Coral, contentColor = Night)) {
-                            HangUp()
-                            Spacer(Modifier.width(9.dp))
-                            Text("End", fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                    } else if (active) {
+                        TextButton(onClick = dictation::cancel) { Text("Cancel") }
+                    } else {
+                        IconButton({ about = true }, Modifier.semantics { contentDescription = "About WISPR" }) {
+                            Canvas(Modifier.size(23.dp)) {
+                                val w = size.width
+                                drawCircle(Ash, w * .44f, style = Stroke(w * .073f))
+                                drawCircle(Ash, w * .05f, Offset(w / 2, w * .30f))
+                                drawLine(Ash, Offset(w / 2, w * .46f), Offset(w / 2, w * .70f),
+                                    w * .08f, StrokeCap.Round)
+                            }
                         }
                     }
+                }
+                if (!active) {
+                    Spacer(Modifier.height(20.dp))
+                    ModeSwitch(mode, onMode)
+                }
+                if (transcript) {
+                    Transcript(dictation)
                 } else {
-                    Button(
-                        onClick = { if (settings == null) editing = true else onStart() },
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 60.dp),
-                    ) {
-                        Mic()
-                        Spacer(Modifier.width(10.dp))
-                        Text(when {
-                            settings == null -> "Set up Talk"
-                            error != null -> "Retry"
-                            else -> "Start"
-                        }, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                    BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+                        val available = maxHeight
+                        val diameter = minOf(maxWidth, (available * .66f).coerceIn(108.dp, 375.dp))
+                        Column(
+                            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).heightIn(min = available)
+                                .padding(vertical = 12.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center,
+                        ) {
+                            if (agent) VoiceOrb(session, Modifier.size(diameter))
+                            else DictationWave(dictation, Modifier.fillMaxWidth().height(diameter))
+                            Spacer(Modifier.height(18.dp))
+                            val heading = when {
+                                permissionDenied -> "Allow microphone"
+                                error != null -> if (agent) "Can’t connect" else "Dictation paused"
+                                dictation.recording -> "Recording"
+                                dictation.processing -> "Transcribing…"
+                                !agent -> "Voice to text"
+                                else -> when (session.phase) {
+                                    Phase.Idle -> "Let’s talk"
+                                    Phase.Connecting, Phase.Waiting -> "Connecting…"
+                                    Phase.Listening -> if (session.muted) "Muted" else "Listening"
+                                    Phase.Thinking -> "Thinking"
+                                    Phase.Speaking -> "Speaking"
+                                }
+                            }
+                            Text(heading, Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                                fontSize = 33.sp, lineHeight = 38.sp, fontWeight = FontWeight.SemiBold,
+                                letterSpacing = (-1).sp, textAlign = TextAlign.Center)
+                            Spacer(Modifier.height(10.dp))
+                            if (dictation.recording) Elapsed(dictation.started) else {
+                                val detail = when {
+                                    permissionDenied -> "WISPR needs microphone access to hear you."
+                                    error != null -> error
+                                    dictation.processing -> "Turning your recording into text."
+                                    !agent -> "Record a note, then copy or share it."
+                                    !inCall -> "Speak naturally. Interrupt anytime."
+                                    session.muted -> "Unmute when you’re ready to speak."
+                                    session.phase == Phase.Speaking -> "Speak to interrupt."
+                                    session.phase == Phase.Listening -> "Go ahead, I’m listening."
+                                    else -> ""
+                                }
+                                Text(detail, Modifier.widthIn(max = 315.dp), color = if (error == null) Ash else Coral,
+                                    textAlign = TextAlign.Center, lineHeight = 23.sp, fontSize = 16.sp)
+                            }
+                            session.deadline?.let { Countdown(it) }
+                        }
+                    }
+                    when {
+                        inCall -> CallControls(session)
+                        dictation.recording -> Action("Finish", dictation::finish) {
+                            Box(Modifier.size(16.dp).background(TalkColors.onPrimary, RoundedCornerShape(4.dp)))
+                        }
+                        dictation.processing -> LinearProgressIndicator(Modifier.fillMaxWidth().padding(vertical = 28.dp))
+                        permissionDenied -> Action("Android settings", onPermission)
+                        !agent && dictation.canRetry -> {
+                            TextButton(onClick = dictation::clear) { Text("Discard recording", color = Ash) }
+                            Action("Retry transcription", dictation::retry)
+                        }
+                        else -> Action(if (error != null) "Try again" else if (agent) "Start conversation"
+                            else "Start dictation", onStart) { Mic() }
                     }
                 }
-                Text(if (active) "Leaving this screen ends the call." else "Microphone off",
-                    Modifier.padding(top = 14.dp, bottom = 22.dp), color = Ash, fontSize = 13.sp)
+                Spacer(Modifier.height(12.dp))
             }
         }
     }
+    if (about) About { about = false }
+}
 
-    if (editing) ConnectionDialog(settings, { editing = false }) {
-        editing = false
-        onSettings(it)
+@Composable
+private fun ModeSwitch(mode: Mode, select: (Mode) -> Unit) {
+    Row(Modifier.fillMaxWidth().selectableGroup().background(Color(0xFF0F1725), CircleShape)
+        .border(1.dp, Color(0xFF1F2C40), CircleShape).padding(5.dp)) {
+        for (item in Mode.entries) {
+            val current = mode == item
+            val ink = if (current) Mint else Ash
+            Row(Modifier.weight(1f).heightIn(min = 48.dp).clip(CircleShape)
+                .background(if (current) Color(0xFF193A40) else Color.Transparent)
+                .selectable(selected = current, role = Role.Tab, onClick = { select(item) })
+                .padding(vertical = 7.dp, horizontal = 4.dp),
+                horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+                Canvas(Modifier.size(19.dp)) {
+                    val w = size.width
+                    if (item == Mode.Dictate) {
+                        listOf(.16f, .32f, .44f, .25f, .12f).forEachIndexed { i, h ->
+                            drawLine(ink, Offset((.1f + i * .2f) * w, center.y - w * h),
+                                Offset((.1f + i * .2f) * w, center.y + w * h), w * .09f, StrokeCap.Round)
+                        }
+                    } else {
+                        fun star(x: Float, y: Float, r: Float) = drawPath(Path().apply {
+                            moveTo(x, y - r)
+                            quadraticTo(x, y, x + r, y)
+                            quadraticTo(x, y, x, y + r)
+                            quadraticTo(x, y, x - r, y)
+                            quadraticTo(x, y, x, y - r)
+                        }, ink)
+                        star(w * .41f, w * .58f, w * .43f)
+                        star(w * .79f, w * .20f, w * .21f)
+                    }
+                }
+                Spacer(Modifier.width(8.dp))
+                Text(item.label, color = ink, fontSize = 15.sp, textAlign = TextAlign.Center,
+                    fontWeight = if (current) FontWeight.SemiBold else FontWeight.Medium)
+            }
+        }
     }
 }
 
 @Composable
-private fun ConnectionDialog(current: Settings?, dismiss: () -> Unit, save: (Settings) -> Unit) {
-    var address by remember { mutableStateOf(current?.origin.orEmpty()) }
-    val tokenField = remember { TextFieldState(initialText = current?.bearer.orEmpty()) }
-    val token = tokenField.text.toString()
-    val valid = validEndpoint(address.trim())
-    val hasToken = validToken(token.trim())
-    Dialog(dismiss, properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn)) {
-        // Keep even the text field's internal editing state out of saved instance state.
-        CompositionLocalProvider(LocalSaveableStateRegistry provides null) {
-            Surface(shape = RoundedCornerShape(26.dp)) {
-                Column(Modifier.verticalScroll(rememberScrollState()).padding(22.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                    Text("Connection", fontSize = 24.sp, fontWeight = FontWeight.SemiBold)
-                    Text("The server address and token stay in memory only.",
-                        color = Ash, fontSize = 14.sp, lineHeight = 20.sp)
-                    OutlinedTextField(
-                        value = address, onValueChange = { address = it }, singleLine = true,
-                        label = { Text("Server URL") }, placeholder = { Text("https://…") },
-                        isError = address.isNotBlank() && !valid,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    if (address.isNotBlank() && !valid) {
-                        Text("Use an HTTPS address without a path or query.", color = Coral, fontSize = 13.sp)
+private fun Action(label: String, onClick: () -> Unit, icon: (@Composable () -> Unit)? = null) {
+    Button(onClick, Modifier.fillMaxWidth().heightIn(min = 62.dp)) {
+        if (icon != null) {
+            icon()
+            Spacer(Modifier.width(10.dp))
+        }
+        Text(label, fontWeight = FontWeight.SemiBold, fontSize = 18.sp)
+    }
+}
+
+@Composable
+private fun Elapsed(started: Long) {
+    val seconds by produceState(0L, started) {
+        while (true) {
+            value = (SystemClock.elapsedRealtime() - started) / 1000
+            delay(200)
+        }
+    }
+    Text(String.format(Locale.ROOT, "%d:%02d  /  1:30", seconds / 60, seconds % 60), color = Mint, fontSize = 17.sp)
+}
+
+@Composable
+private fun ColumnScope.Transcript(dictation: Dictation) {
+    val context = LocalContext.current
+    val text = dictation.text
+    Row(Modifier.fillMaxWidth().padding(top = 20.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text("Transcript", fontSize = 21.sp, fontWeight = FontWeight.SemiBold)
+        Spacer(Modifier.weight(1f))
+        TextButton(onClick = dictation::clear) { Text("New dictation") }
+    }
+    SelectionContainer(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
+        Text(text, Modifier.fillMaxWidth().padding(vertical = 16.dp), fontSize = 22.sp, lineHeight = 32.sp)
+    }
+    Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        FilledTonalButton(onClick = {
+            val intent = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
+            context.startActivity(Intent.createChooser(intent, null))
+        }, modifier = Modifier.weight(1f).heightIn(min = 60.dp),
+            colors = ButtonDefaults.filledTonalButtonColors(containerColor = TalkColors.surface, contentColor = Mint)
+        ) { Text("Share", fontSize = 17.sp) }
+        Button(onClick = {
+            context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("WISPR", text))
+            if (android.os.Build.VERSION.SDK_INT < 33) Toast.makeText(context, "Copied", Toast.LENGTH_SHORT).show()
+        }, modifier = Modifier.weight(1f).heightIn(min = 60.dp)) { Text("Copy", fontSize = 17.sp) }
+    }
+}
+
+@Composable
+private fun About(dismiss: () -> Unit) {
+    val context = LocalContext.current
+    AlertDialog(onDismissRequest = dismiss, title = { Text("About WISPR") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("Dictation sends up to 90 seconds of audio to your transcription service after recording. Failed recordings can be retried until you leave the app.")
+                Text("Voice agent streams audio to Phonic, which may retain audio and transcripts. Leaving the app ends the call.")
+                if (BuildConfig.PUBLIC_ORIGIN.startsWith("https://")) {
+                    val certificate by produceState<String?>(null) {
+                        value = withContext(Dispatchers.IO) { runCatching {
+                            Base64.encodeToString(DeviceIdentity.certificate.encoded, Base64.NO_WRAP)
+                        }.getOrNull() }
                     }
-                    OutlinedSecureTextField(
-                        state = tokenField,
-                        label = { Text("Talk token") },
-                        textObfuscationMode = TextObfuscationMode.Hidden,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
-                        isError = token.isNotBlank() && !hasToken,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    if (token.isNotBlank() && !hasToken) {
-                        Text("Paste the token alone, without the Bearer prefix.", color = Coral, fontSize = 13.sp)
-                    }
-                    Text("Phonic processes your voice and may retain audio and transcripts.",
-                        color = TalkColors.onSurface, fontSize = 14.sp, lineHeight = 20.sp)
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                        TextButton(onClick = dismiss) { Text("Cancel") }
-                        Spacer(Modifier.width(8.dp))
-                        Button(onClick = { save(Settings(address.trim(), token.trim())) },
-                            enabled = valid && hasToken) { Text("Done") }
+                    Text("Only approved devices can connect. Your private key stays on this device.")
+                    certificate?.let { encoded ->
+                        TextButton(onClick = {
+                            val pem = "-----BEGIN CERTIFICATE-----\n" + encoded.chunked(64).joinToString("\n") +
+                                "\n-----END CERTIFICATE-----\n"
+                            context.getSystemService(ClipboardManager::class.java)
+                                .setPrimaryClip(ClipData.newPlainText("WISPR public certificate", pem))
+                        }) { Text("Copy public certificate") }
                     }
                 }
             }
+        }, confirmButton = { TextButton(onClick = dismiss) { Text("Done") } })
+}
+
+@Composable
+private fun CallControls(session: TalkSession) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        FilledTonalButton(
+            onClick = session::toggleMic,
+            enabled = session.phase != Phase.Connecting && !session.changingMic,
+            modifier = Modifier.weight(1f).heightIn(min = 60.dp),
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+            colors = ButtonDefaults.filledTonalButtonColors(containerColor = TalkColors.surface, contentColor = Mint),
+        ) {
+            Mic(slashed = !session.muted)
+            Spacer(Modifier.width(9.dp))
+            Text(if (session.muted) "Unmute" else "Mute", fontSize = 17.sp)
+        }
+        Button({ session.stop() }, Modifier.weight(1f).heightIn(min = 60.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = Coral, contentColor = Night)) {
+            HangUp()
+            Spacer(Modifier.width(9.dp))
+            Text("End", fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
         }
     }
 }
@@ -250,23 +342,12 @@ private fun Logo() {
     Canvas(Modifier.size(28.dp)) {
         listOf(.14f, .32f, .46f, .25f, .12f).forEachIndexed { index, h ->
             val x = size.width * (.1f + index * .2f)
-            drawLine(Mint, Offset(x, center.y - h * size.height), Offset(x, center.y + h * size.height),
+            drawLine(Brush.horizontalGradient(listOf(Mint, Color(0xFF5AE4FF), Color(0xFF98AFFF))), Offset(x, center.y - h * size.height), Offset(x, center.y + h * size.height),
                 3.dp.toPx(), StrokeCap.Round)
         }
     }
 }
 
-@Composable
-private fun Sliders() {
-    Canvas(Modifier.size(20.dp)) {
-        val w = size.width
-        listOf(.68f, .32f).forEachIndexed { i, x ->
-            val y = w * (.28f + i * .44f)
-            drawLine(Ash, Offset(.05f * w, y), Offset(.95f * w, y), 1.6.dp.toPx(), StrokeCap.Round)
-            drawCircle(Mint, w * .14f, Offset(w * x, y))
-        }
-    }
-}
 
 @Composable
 private fun Mic(slashed: Boolean = false) {

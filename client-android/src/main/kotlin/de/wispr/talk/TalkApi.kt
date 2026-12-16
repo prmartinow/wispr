@@ -5,7 +5,13 @@ import java.net.URI
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
+import javax.net.ssl.SSLException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.suspendCancellableCoroutine
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.MultipartBody
+import okhttp3.RequestBody
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.OkHttpClient
@@ -16,7 +22,6 @@ import org.json.JSONObject
 
 // Never include credentials, provider responses or exception text in the UI or logs.
 internal class TalkFailure(val hint: String) : Exception()
-internal class Settings(val origin: String, val bearer: String)
 internal class Grant(val url: String, val token: String, val room: String)
 
 internal fun validEndpoint(url: String, socket: Boolean = false): Boolean {
@@ -43,47 +48,72 @@ internal object TalkApi {
 
     private val roomName = Regex("wispr-talk-[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}")
 
-    suspend fun open(settings: Settings): Grant = suspendCancellableCoroutine { continuation ->
-        val request = Request.Builder()
-            .url(settings.origin.trimEnd('/') + "/v1/talk/room")
-            .header("Authorization", "Bearer " + settings.bearer)
-            .post(ByteArray(0).toRequestBody())
-            .build()
-        val call = http.newCall(request)
-        continuation.invokeOnCancellation { call.cancel() }
-        call.enqueue(object : Callback {
-            override fun onFailure(call: Call, e: IOException) {
-                continuation.resumeWithException(TalkFailure("Check your connection and server address, then retry."))
-            }
-
-            override fun onResponse(call: Call, response: Response) {
-                try {
-                    continuation.resume(response.use(::readGrant))
-                } catch (e: TalkFailure) {
-                    continuation.resumeWithException(e)
-                } catch (_: Exception) {
-                    continuation.resumeWithException(TalkFailure("Invalid room details. Check the Talk server."))
-                }
-            }
-        })
+    // Keep the device certificate on the configured origin. LiveKit uses the
+    // separate client above and only receives its short-lived participant grant.
+    private val service by lazy {
+        check(validEndpoint(BuildConfig.PUBLIC_ORIGIN))
+        val client = if (BuildConfig.PUBLIC_ORIGIN.startsWith("https://")) DeviceIdentity.client(http) else http
+        client.newBuilder().callTimeout(130, TimeUnit.SECONDS).readTimeout(120, TimeUnit.SECONDS).build()
     }
 
-    private fun readGrant(response: Response): Grant {
+    suspend fun open(): Grant {
+        val data = post("room", ByteArray(0).toRequestBody())
+        return try {
+            val url = data.get("url") as String
+            val token = data.get("token") as String
+            val room = data.get("room") as String
+            check(validEndpoint(url, socket = true) && validToken(token) && roomName.matches(room))
+            Grant(url, token, room)
+        } catch (_: Exception) {
+            throw TalkFailure("Couldn’t join the conversation. Try again.")
+        }
+    }
+
+    suspend fun transcribe(wav: ByteArray): String {
+        val body = MultipartBody.Builder().setType(MultipartBody.FORM)
+            .addFormDataPart("audio", "voice.wav", wav.toRequestBody("audio/wav".toMediaType()))
+            .build()
+        return post("dictate", body).opt("text") as? String
+            ?: throw TalkFailure("Couldn’t read the transcript. Try again.")
+    }
+
+    private suspend fun post(action: String, body: RequestBody): JSONObject = withContext(Dispatchers.IO) {
+        if (!validEndpoint(BuildConfig.PUBLIC_ORIGIN)) throw TalkFailure("This build has no voice service.")
+        val request = Request.Builder().url(BuildConfig.PUBLIC_ORIGIN + "/v1/app/" + action)
+            .post(body).build()
+        val call = service.newCall(request)
+        if (action == "room") call.timeout().timeout(15, TimeUnit.SECONDS)
+        suspendCancellableCoroutine { continuation ->
+            continuation.invokeOnCancellation { call.cancel() }
+            call.enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) {
+                    val message = if (e is SSLException) "Couldn’t verify this device or the service."
+                        else "Can’t reach WISPR. Check your connection and try again."
+                    continuation.resumeWithException(TalkFailure(message))
+                }
+
+                override fun onResponse(call: Call, response: Response) {
+                    try {
+                        continuation.resume(response.use(::readResult))
+                    } catch (e: Exception) {
+                        continuation.resumeWithException(e as? TalkFailure
+                            ?: TalkFailure("Couldn’t read the response. Try again."))
+                    }
+                }
+            })
+        }
+    }
+
+    private fun readResult(response: Response): JSONObject {
         when (response.code) {
             200 -> Unit
-            401, 403 -> throw TalkFailure("Open settings and check your Talk token.")
-            409 -> throw TalkFailure("Another session is open. End it or wait a moment, then retry.")
-            503 -> throw TalkFailure("The voice service is unavailable. Try again shortly.")
-            in 300..399 -> throw TalkFailure("Use the final server address. Redirects are blocked.")
-            else -> throw TalkFailure("Server error (${response.code}). Check the address and retry.")
+            401, 403 -> throw TalkFailure("This device hasn’t been approved for WISPR.")
+            409, 429 -> throw TalkFailure("WISPR is busy. Try again in a moment.")
+            413 -> throw TalkFailure("Recording too long. Try a shorter clip.")
+            else -> throw TalkFailure("This service is unavailable. Try again later.")
         }
         val source = checkNotNull(response.body).source()
-        check(!source.request(64 * 1024L))
-        val data = JSONObject(source.readUtf8())
-        val url = data.get("url") as String
-        val token = data.get("token") as String
-        val room = data.get("room") as String
-        check(validEndpoint(url, socket = true) && validToken(token) && roomName.matches(room))
-        return Grant(url, token, room)
+        check(!source.request(256 * 1024L))
+        return JSONObject(source.readUtf8())
     }
 }

@@ -48,14 +48,14 @@ internal class TalkSession(private val app: Context, private val scope: Coroutin
     private var session: Job? = null
     private val meter = VoiceMeter()
 
-    fun start(settings: Settings) {
+    fun start() {
         if (session != null) return
         phase = Phase.Connecting
         error = null
         val attempt = scope.launch(start = CoroutineStart.LAZY) {
             var failure: String? = null
             try {
-                join(TalkApi.open(settings))
+                join(TalkApi.open())
             } catch (_: TimeoutCancellationException) {
                 failure = "Voice took too long to connect. Check your network and retry."
             } catch (e: CancellationException) {
