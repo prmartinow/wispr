@@ -49,3 +49,18 @@ WISPR_PLAYWRIGHT_BROWSERS_ROOTS=/absolute/path/to/ms-playwright
 
 Deployment-specific hostnames, private IPs, tokens, browser profiles, VNC
 passwords, and mTLS private keys stay outside Git.
+
+## Browser extension disk usage
+
+The user timer `wispr-blocker-prune.timer` checks the service profile and
+seven lane profiles daily. It considers only AdBlock and Adblock Plus.
+It checks the running browser, both Chrome preferences files, and staged
+updates. A candidate must be unreferenced, below a known installed or
+queued version, and at least 48 hours old. Ambiguous state skips that
+extension until a later check and makes the job report a failure in systemd.
+Sleeping workers are checked against Chromium’s live extension registry.
+No browser restart is needed.
+
+Preview with `node deploy/prune-blocker-versions.mjs --dry-run` from the
+repository root. Inspect the last run with
+`journalctl --user -u wispr-blocker-prune.service`.

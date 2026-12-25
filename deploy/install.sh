@@ -32,6 +32,7 @@ cp "$HERE/wispr-virtmic.service" "$HERE/wispr-browser.service" "$HERE/wispr-serv
    "$HERE/wispr-lane@.service" \
    "$HERE/wispr-virtmic-check.service" "$HERE/wispr-virtmic-check.timer" \
    "$HERE/wispr-browser-restart.service" "$HERE/wispr-browser-restart.timer" \
+   "$HERE/wispr-blocker-prune.service" "$HERE/wispr-blocker-prune.timer" \
    "$HERE/vnc-xvfb.service" "$HERE/vnc-x11vnc.service" "$HERE/vnc-novnc.service" \
    "$HOME/.config/systemd/user/"
 
@@ -48,7 +49,7 @@ systemctl --user daemon-reload
 
 systemctl --user enable --now vnc-xvfb.service vnc-x11vnc.service vnc-novnc.service
 systemctl --user enable --now wispr-virtmic.service wispr-browser.service wispr-server.service
-systemctl --user enable --now wispr-virtmic-check.timer wispr-browser-restart.timer
+systemctl --user enable --now wispr-virtmic-check.timer wispr-browser-restart.timer wispr-blocker-prune.timer
 
 # Internal batch lanes: re-run the (idempotent) virtmic setup so the per-lane mics exist. Browser
 # units are PartOf=wispr-virtmic.service so they restart after a mic rebuild and re-enumerate devices.
@@ -64,4 +65,4 @@ systemctl --user is-active wispr-virtmic.service wispr-browser.service wispr-ser
 echo "vnc:"
 systemctl --user is-active vnc-xvfb.service vnc-x11vnc.service vnc-novnc.service
 echo "timers:"
-systemctl --user is-active wispr-virtmic-check.timer wispr-browser-restart.timer
+systemctl --user is-active wispr-virtmic-check.timer wispr-browser-restart.timer wispr-blocker-prune.timer

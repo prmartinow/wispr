@@ -193,6 +193,7 @@ function receiveAudioFile(req) {
     const filePath = path.join(tmpDir, 'audio.wav');
     let audioSeen = false;
     let bytes = 0;
+    let output;
     let writeDone = Promise.resolve();
     let settled = false;
 
@@ -201,10 +202,12 @@ function receiveAudioFile(req) {
       settled = true;
       req.unpipe();
       req.resume();
+      output?.destroy();
       rmrf(tmpDir);
       reject(err);
     };
 
+    const invalidForm = () => fail(makeHttpError(400, 'bad_request', 'invalid multipart/form-data'));
     let bb;
     try {
       bb = Busboy({
@@ -224,22 +227,23 @@ function receiveAudioFile(req) {
         return;
       }
       audioSeen = true;
-      const out = fs.createWriteStream(filePath, { flags: 'wx', mode: 0o600 });
+      output = fs.createWriteStream(filePath, { flags: 'wx', mode: 0o600 });
       writeDone = new Promise((res, rej) => {
-        out.on('finish', res);
-        out.on('error', rej);
+        output.on('finish', res);
+        output.on('error', rej);
       });
+      writeDone.catch(fail);
       stream.on('data', chunk => { bytes += chunk.length; });
       stream.on('limit', () => fail(makeHttpError(413, 'audio_too_large', 'audio upload exceeds 10-minute batch limit')));
-      stream.on('error', fail);
-      stream.pipe(out);
+      stream.on('error', invalidForm);
+      stream.pipe(output);
     });
 
     bb.on('field', () => fail(makeHttpError(400, 'bad_request', 'unexpected form field')));
     bb.on('filesLimit', () => fail(makeHttpError(400, 'bad_request', 'too many file parts')));
     bb.on('fieldsLimit', () => fail(makeHttpError(400, 'bad_request', 'unexpected form field')));
     bb.on('partsLimit', () => fail(makeHttpError(400, 'bad_request', 'too many multipart parts')));
-    bb.on('error', fail);
+    bb.on('error', invalidForm);
     bb.on('close', async () => {
       if (settled) return;
       try {

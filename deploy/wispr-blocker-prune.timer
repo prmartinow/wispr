@@ -1,0 +1,11 @@
+[Unit]
+Description=Check Wispr browser blocker versions daily
+
+[Timer]
+OnActiveSec=30s
+OnCalendar=*-*-* 03:40:00
+AccuracySec=5s
+Persistent=true
+
+[Install]
+WantedBy=timers.target

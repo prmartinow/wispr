@@ -17,6 +17,31 @@ WISPR_SERVICE_PROFILE="${WISPR_SERVICE_PROFILE:-$WISPR_PROFILE_ROOT/service}"
 mkdir -p "$WISPR_SERVICE_PROFILE"
 sanitize_wispr_profile_clean_exit "$WISPR_SERVICE_PROFILE"
 
+service_url="${DICTATION_SERVICE_URL:-https://chatgpt.com/}"
+startup_args=("$service_url")
+# Chromium appends a command-line URL to restored tabs. Check the actual pages
+# after restoration instead of interpreting Chromium's saved navigation history.
+if python3 - "$WISPR_SERVICE_PROFILE" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+profile = Path(sys.argv[1]) / "Default"
+try:
+    prefs = json.loads((profile / "Preferences").read_bytes())
+    local = prefs.get("session", {}).get("restore_on_startup")
+    synced = prefs.get("account_values", {}).get("session", {}).get("restore_on_startup")
+    if (synced if synced is not None else local) == 1 and any((profile / "Sessions").glob("Session_*")):
+        sys.exit(0)
+except (OSError, ValueError, TypeError, AttributeError):
+    pass
+sys.exit(1)
+PY
+then
+  startup_args=()
+  node "$HERE/../server/restore-service-page.js" "$service_url" &
+fi
+
 exec "$CHROME" \
   --user-data-dir="$WISPR_SERVICE_PROFILE" \
   --remote-debugging-address=127.0.0.1 --remote-debugging-port=9223 \
@@ -25,4 +50,4 @@ exec "$CHROME" \
   --no-restore-session-state \
   --use-fake-ui-for-media-stream \
   --window-position=0,0 --window-size=470,530 \
-  "${DICTATION_SERVICE_URL:-https://chatgpt.com/}"
+  "${startup_args[@]}"

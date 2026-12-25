@@ -1,0 +1,20 @@
+[Unit]
+Description=Remove obsolete versions of the two approved Wispr browser blockers
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/node %h/dev/wispr/deploy/prune-blocker-versions.mjs --apply
+NoNewPrivileges=true
+UMask=0077
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=read-only
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+ReadWritePaths=-%h/.wispr/profiles/service/Default/Extensions/gighmmpiobklfepjocnamgkkbiglidom -%h/.wispr/profiles/service/Default/Extensions/cfhdojbkjhnklbpkdaibdccddilifddb
+ReadWritePaths=-%h/.wispr/profiles/lanes/1/Default/Extensions/gighmmpiobklfepjocnamgkkbiglidom -%h/.wispr/profiles/lanes/1/Default/Extensions/cfhdojbkjhnklbpkdaibdccddilifddb
+ReadWritePaths=-%h/.wispr/profiles/lanes/2/Default/Extensions/gighmmpiobklfepjocnamgkkbiglidom -%h/.wispr/profiles/lanes/2/Default/Extensions/cfhdojbkjhnklbpkdaibdccddilifddb
+ReadWritePaths=-%h/.wispr/profiles/lanes/3/Default/Extensions/gighmmpiobklfepjocnamgkkbiglidom -%h/.wispr/profiles/lanes/3/Default/Extensions/cfhdojbkjhnklbpkdaibdccddilifddb
+ReadWritePaths=-%h/.wispr/profiles/lanes/4/Default/Extensions/gighmmpiobklfepjocnamgkkbiglidom -%h/.wispr/profiles/lanes/4/Default/Extensions/cfhdojbkjhnklbpkdaibdccddilifddb
+ReadWritePaths=-%h/.wispr/profiles/lanes/5/Default/Extensions/gighmmpiobklfepjocnamgkkbiglidom -%h/.wispr/profiles/lanes/5/Default/Extensions/cfhdojbkjhnklbpkdaibdccddilifddb
+ReadWritePaths=-%h/.wispr/profiles/lanes/6/Default/Extensions/gighmmpiobklfepjocnamgkkbiglidom -%h/.wispr/profiles/lanes/6/Default/Extensions/cfhdojbkjhnklbpkdaibdccddilifddb
+ReadWritePaths=-%h/.wispr/profiles/lanes/7/Default/Extensions/gighmmpiobklfepjocnamgkkbiglidom -%h/.wispr/profiles/lanes/7/Default/Extensions/cfhdojbkjhnklbpkdaibdccddilifddb
