@@ -131,6 +131,23 @@ function ownsDictationPage(owner) {
 let _last = null;
 function recordResult(ok, ms, error) { _last = { ok, ms, at: new Date().toISOString(), ...(error ? { error } : {}) }; }
 function lastResult() { return _last; }
+let _lastRecovery = null;
+let _recoveryCount = 0;
+let _extraTabsClosed = 0;
+function recordRecovery(ok, method, blocker, layersCleared = 0) {
+  if (ok) _recoveryCount += 1;
+  _lastRecovery = {
+    ok: Boolean(ok),
+    method,
+    blocker: blockerLabel(blocker),
+    layersCleared,
+    count: _recoveryCount,
+    at: new Date().toISOString()
+  };
+}
+function recoveryStats() {
+  return { lastRecovery: _lastRecovery, extraTabsClosed: _extraTabsClosed };
+}
 
 // --- browser page (reused; reconnects if dropped) ---------------------------
 let _browser = null, _page = null;
@@ -229,7 +246,11 @@ function watchOwnedServiceTabs(ctx) {
       return;
     }
     cancelTimer(page);
-    page.close().catch(() => {});
+    page.close().then(() => {
+      _extraTabsClosed += 1;
+      const sel = ctx._wisprSelectedServicePage;
+      if (sel && !sel.isClosed() && typeof sel.bringToFront === 'function') sel.bringToFront().catch(() => {});
+    }).catch(() => {});
   };
   const observe = page => {
     if (closed || handlers.has(page)) return;
@@ -290,8 +311,14 @@ async function normalizeServicePages(ctx, preferred = null) {
   if (needsNavigation && !isDictationServicePage(page)) await page.goto(DICTATION_SERVICE_URL);
   pages = ctx.pages().filter(p => !p.isClosed());
   const extraPages = pages.filter(p => p !== page && !/^(?:blob:|data:(?:audio|video)\/)/i.test(p.url()) && !(p._wisprWasServiceTab && !isDictationServicePage(p)));
-  if (extraPages.length) console.log(`[wispr-dictate] closing ${extraPages.length} extra service-profile tab(s)`);
-  await Promise.all(extraPages.map(p => p.close().catch(() => {})));
+  if (extraPages.length) {
+    console.log(`[wispr-dictate] closing ${extraPages.length} extra service-profile tab(s)`);
+    await Promise.all(extraPages.map(p => p.close().then(() => { _extraTabsClosed += 1; }).catch(() => {})));
+  }
+  const focused = await page.evaluate(() => document.visibilityState === 'visible' && document.hasFocus()).catch(() => true);
+  if ((extraPages.length || !focused) && typeof page.bringToFront === 'function') {
+    await page.bringToFront().catch(() => {});
+  }
   return page;
 }
 
@@ -601,9 +628,28 @@ const KNOWN_BLOCKING_MODALS = [
   '[data-testid="modal-subscription-failure"]'
 ];
 
+const UNSAFE_DISMISS_RE = /\b(pay|buy|purchase|subscribe|upgrade|downgrade|checkout|add\s+new|payment|card|billing|confirm|delete|remove|cancel\s+(?:plan|subscription|account)|log\s*out|sign\s*out|retry|send|transcribe|submit|accept\s+all|allow\s+all|reset\s+password)\b/i;
+const SAFE_DISMISS_EXACT_RE = /^(?:close(?:\s+(?:dialog|modal|popup|window|banner|notice|sheet|panel|overlay))?|dismiss(?:\s+(?:dialog|modal|banner|notice|alert|message|popup))?|not\s+now|maybe\s+later|got\s+it|no\s+thanks?|skip(?:\s+for\s+now)?|done|ok(?:ay)?|understood?|later|×|✕|✖)$/i;
+const SAFE_DISMISS_PREFIX_RE = /^(?:close|dismiss)\s+/i;
+
 function blockerLabel(blocker) {
   if (!blocker) return 'unknown browser overlay';
   if (blocker.kind === 'subscription_failure') return 'dictation service subscription failure modal';
+  const idPart = blocker.id ? `#${blocker.id}` : (blocker.testid ? `[data-testid=${blocker.testid}]` : '');
+  const tagPart = blocker.tag ? String(blocker.tag).toLowerCase() : '';
+  if (blocker.category === 'billing') {
+    return idPart ? `billing/subscription dialog (${idPart})` : 'billing/subscription dialog';
+  }
+  if (blocker.role === 'alertdialog') {
+    return idPart ? `blocking alertdialog (${idPart})` : 'blocking alertdialog';
+  }
+  if (blocker.role === 'dialog' || blocker.ariaModal) {
+    return idPart ? `blocking dialog (${idPart})` : 'blocking dialog';
+  }
+  if (blocker.kind === 'covering_overlay') {
+    const desc = [tagPart, idPart].filter(Boolean).join('');
+    return desc ? `covering overlay ${desc}` : 'covering overlay';
+  }
   if (blocker.id) return `browser overlay #${blocker.id}`;
   if (blocker.testid) return `browser overlay ${blocker.testid}`;
   return 'browser overlay';
@@ -612,102 +658,290 @@ function blockerLabel(blocker) {
 async function blockingModalState(page) {
   return page.evaluate((knownSelectors) => {
     const visible = el => {
-      if (!el) return false;
+      if (!el || el.nodeType !== 1) return false;
       const style = window.getComputedStyle(el);
       if (style.display === 'none' || style.visibility === 'hidden' || Number(style.opacity) === 0) return false;
       const r = el.getBoundingClientRect();
       return r.width > 1 && r.height > 1;
     };
-    const details = (kind, el) => ({
-      kind,
-      id: el.id || '',
-      testid: el.getAttribute('data-testid') || '',
-      role: el.getAttribute('role') || ''
-    });
+    const isInteractiveObstruction = el => {
+      if (!el || el.nodeType !== 1) return false;
+      return window.getComputedStyle(el).pointerEvents !== 'none';
+    };
+    const details = (kind, el, targetKind = '') => {
+      const text = (el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim();
+      const billing = /\b(payment|renew|billing|subscription|invoice|plan failed)\b/i.test(text);
+      return {
+        kind,
+        category: billing ? 'billing' : '',
+        id: el.id || '',
+        testid: el.getAttribute('data-testid') || '',
+        role: el.getAttribute('role') || '',
+        ariaModal: el.getAttribute('aria-modal') === 'true',
+        tag: (el.tagName || '').toLowerCase(),
+        targetKind
+      };
+    };
 
     for (const sel of knownSelectors) {
       const el = document.querySelector(sel);
       if (visible(el)) return details('subscription_failure', el);
     }
 
-    const target = document.querySelector('button[aria-label="Dictate"],button[aria-label="Start dictation"],button[aria-label="Stop dictation"],button[aria-label="Submit dictation"]') ||
-                   document.querySelector('[role="textbox"][aria-label="Ask ChatGPT"]') ||
-                   document.querySelector('#prompt-textarea');
-    if (!visible(target)) return null;
-    const r = target.getBoundingClientRect();
-    const x = Math.max(0, Math.min(window.innerWidth - 1, r.left + r.width / 2));
-    const y = Math.max(0, Math.min(window.innerHeight - 1, r.top + r.height / 2));
-    const top = document.elementFromPoint(x, y);
-    if (!top || top === target || target.contains(top)) return null;
+    const targets = [
+      ['dictation_button', document.querySelector('button[aria-label="Dictate"],button[aria-label="Start dictation"],button[aria-label="Stop dictation"],button[aria-label="Submit dictation"]')],
+      ['composer', document.querySelector('[role="textbox"][aria-label="Ask ChatGPT"],.ProseMirror[role="textbox"][contenteditable="true"],#prompt-textarea')]
+    ];
+    const semanticSel = '[id^="modal-"],[data-testid*="modal" i],[role="dialog"],[role="alertdialog"],[aria-modal="true"],[data-state="open"]';
+    const isLabelFor = (node, target) => {
+      if (!target || !target.id) return false;
+      const lbl = node.closest && node.closest('label');
+      return Boolean(lbl && lbl.htmlFor === target.id);
+    };
+    const findContainer = (top, target) => {
+      const semantic = top.closest && top.closest(semanticSel);
+      if (semantic && semantic !== target && !target.contains(semantic) && !semantic.contains(target) && visible(semantic)) {
+        return { kind: 'blocking_overlay', el: semantic };
+      }
+      // Looser fallback: walk up to the outermost positioned overlay/scrim/banner not wrapping the target.
+      let cur = top;
+      let candidate = top;
+      while (cur && cur !== document.body && cur !== document.documentElement) {
+        if (cur === target || cur.contains(target)) break;
+        const pos = window.getComputedStyle(cur).position;
+        if ((pos === 'fixed' || pos === 'sticky' || pos === 'absolute') && visible(cur)) {
+          candidate = cur;
+        }
+        cur = cur.parentElement;
+      }
+      return { kind: 'covering_overlay', el: candidate };
+    };
 
-    const overlay = top.closest('[id^="modal-"],[data-testid*="modal"],[data-testid*="Modal"],[role="dialog"],[data-state="open"]');
-    if (!overlay || overlay === target || target.contains(overlay) || !visible(overlay)) return null;
-    return details('blocking_overlay', overlay);
+    for (const [targetKind, target] of targets) {
+      if (!visible(target)) continue;
+      const r = target.getBoundingClientRect();
+      const x = Math.max(0, Math.min(window.innerWidth - 1, r.left + r.width / 2));
+      const y = Math.max(0, Math.min(window.innerHeight - 1, r.top + r.height / 2));
+      const top = document.elementFromPoint(x, y);
+      if (!top || top === target || target.contains(top) || top.contains(target)) continue;
+      if (!isInteractiveObstruction(top) || isLabelFor(top, target)) continue;
+      const { kind, el } = findContainer(top, target);
+      if (!visible(el)) continue;
+      return details(kind, el, targetKind);
+    }
+
+    // Also catch visible modal dialogs even if controls are momentarily scrolled/hidden.
+    const modal = document.querySelector('[role="dialog"],[role="alertdialog"],[aria-modal="true"]');
+    if (visible(modal) && isInteractiveObstruction(modal)) {
+      const insideAny = targets.some(([, t]) => t && modal.contains(t));
+      if (!insideAny) return details('blocking_overlay', modal, 'dialog_visible');
+    }
+    return null;
   }, KNOWN_BLOCKING_MODALS);
 }
 
-async function dismissBlockingModal(page, owner) {
+async function clickSafeDismissInOverlay(page, blocker) {
+  const token = `wispr-dismiss-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  const found = await page.evaluate(({ knownSelectors, targetId, targetTestId, token, unsafeSrc, exactSrc, prefixSrc }) => {
+    const unsafeRe = new RegExp(unsafeSrc, 'i');
+    const exactRe = new RegExp(exactSrc, 'i');
+    const prefixRe = new RegExp(prefixSrc, 'i');
+    const visible = el => {
+      if (!el || el.nodeType !== 1) return false;
+      const s = window.getComputedStyle(el);
+      if (s.display === 'none' || s.visibility === 'hidden' || Number(s.opacity) === 0) return false;
+      const r = el.getBoundingClientRect();
+      return r.width > 1 && r.height > 1;
+    };
+    const enabled = el => !el.disabled && el.getAttribute('aria-disabled') !== 'true';
+    const textOf = el => String(el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim();
+    const ariaOf = el => String(el.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim();
+
+    const roots = [];
+    if (targetId) {
+      const el = document.getElementById(targetId);
+      if (visible(el)) roots.push(el);
+    }
+    if (targetTestId) {
+      for (const el of document.querySelectorAll(`[data-testid="${targetTestId.replace(/"/g, '\\"')}"]`)) {
+        if (visible(el) && !roots.includes(el)) roots.push(el);
+      }
+    }
+    for (const sel of knownSelectors) {
+      const el = document.querySelector(sel);
+      if (visible(el) && !roots.includes(el)) roots.push(el);
+    }
+    for (const el of document.querySelectorAll('[role="dialog"],[role="alertdialog"],[aria-modal="true"],[id^="modal-"],[data-testid*="modal" i],[data-state="open"]')) {
+      if (visible(el) && !roots.includes(el)) roots.push(el);
+    }
+    // Also inspect non-semantic overlays currently covering the dictation button or composer.
+    const targets = [
+      document.querySelector('button[aria-label="Dictate"],button[aria-label="Start dictation"],button[aria-label="Stop dictation"],button[aria-label="Submit dictation"]'),
+      document.querySelector('[role="textbox"][aria-label="Ask ChatGPT"],.ProseMirror[role="textbox"][contenteditable="true"],#prompt-textarea')
+    ];
+    for (const target of targets) {
+      if (!visible(target)) continue;
+      const r = target.getBoundingClientRect();
+      const top = document.elementFromPoint(
+        Math.max(0, Math.min(window.innerWidth - 1, r.left + r.width / 2)),
+        Math.max(0, Math.min(window.innerHeight - 1, r.top + r.height / 2))
+      );
+      if (!top || top === target || target.contains(top) || top.contains(target)) continue;
+      let cur = top;
+      while (cur && cur !== document.body && cur !== document.documentElement) {
+        if (cur === target || cur.contains(target)) break;
+        if (visible(cur) && !roots.includes(cur)) roots.push(cur);
+        if (cur.parentElement && cur.parentElement !== document.body && cur.parentElement !== document.documentElement && (cur.parentElement === target || cur.parentElement.contains(target))) break;
+        cur = cur.parentElement;
+      }
+    }
+
+    const scoreCandidate = el => {
+      if (!visible(el) || !enabled(el)) return 0;
+      const aria = ariaOf(el);
+      const text = textOf(el);
+      const combined = `${aria} ${text}`.trim();
+      if (unsafeRe.test(combined)) return 0;
+      if (aria && exactRe.test(aria)) return 100;
+      if (text && exactRe.test(text)) return 95;
+      if (el.getAttribute('data-testid') === 'close-button') return 90;
+      if (aria && prefixRe.test(aria)) return 80;
+      if (text && prefixRe.test(text) && text.length <= 28) return 70;
+      return 0;
+    };
+
+    let best = null;
+    let bestScore = 0;
+    let bestLabel = '';
+    for (const root of roots) {
+      // Never click a control inside a container that wraps the dictation controls/composer.
+      if (targets.some(t => t && root.contains(t))) continue;
+      for (const el of root.querySelectorAll('button,[role="button"]')) {
+        const sc = scoreCandidate(el);
+        if (sc > bestScore) {
+          best = el;
+          bestScore = sc;
+          bestLabel = (ariaOf(el) || textOf(el) || el.getAttribute('data-testid') || 'close').slice(0, 40);
+        }
+      }
+      if (best) break;
+    }
+    if (!best) return null;
+    best.setAttribute('data-wispr-dismiss', token);
+    return { label: bestLabel, score: bestScore };
+  }, {
+    knownSelectors: KNOWN_BLOCKING_MODALS,
+    targetId: blocker.id || '',
+    targetTestId: blocker.testid || '',
+    token,
+    unsafeSrc: UNSAFE_DISMISS_RE.source,
+    exactSrc: SAFE_DISMISS_EXACT_RE.source,
+    prefixSrc: SAFE_DISMISS_PREFIX_RE.source
+  });
+
+  if (!found) return null;
+  try {
+    await page.locator(`[data-wispr-dismiss="${token}"]`).first().click({ timeout: 800 });
+    return found.label;
+  } catch (_) {
+    const clicked = await page.evaluate(tok => {
+      const el = document.querySelector(`[data-wispr-dismiss="${tok}"]`);
+      if (!el) return false;
+      el.click();
+      return true;
+    }, token).catch(() => false);
+    return clicked ? found.label : null;
+  } finally {
+    await page.evaluate(tok => {
+      for (const el of document.querySelectorAll(`[data-wispr-dismiss="${tok}"]`)) {
+        el.removeAttribute('data-wispr-dismiss');
+      }
+    }, token).catch(() => {});
+  }
+}
+
+async function dismissBlockingModal(page, owner, maxLayers = 3) {
   if (!ownsDictationPage(owner)) throw makeBackendUnavailable('Modal recovery requires ownership of the transcription lane');
   const state = await dictationUIState(page);
   await requirePreservedTakeRecovery(state, page);
   if (providerChallengeBlocked(page, state)) throw makeBackendUnavailable('Provider access challenge requires human completion');
-  if (state.text || state.active || state.submitted) throw makeBackendUnavailable('Existing draft or dictation activity prevents modal recovery');
+  if (state.loggedOut) throw makeBackendUnavailable('Dictation service login requires human completion');
+  if (state.active || state.submitted) throw makeBackendUnavailable('Existing dictation activity prevents modal recovery');
+
   let before = await blockingModalState(page);
   if (!before) return null;
+  const firstBlocker = before;
+  let cleared = 0;
 
-  // Tier 1: Primary self-healing — trigger page reload to flush transient promotional/announcement overlays
-  try {
-    console.log(`[wispr-dictate] attempting primary recovery (reload) for ${blockerLabel(before)}`);
-    await page.reload({ waitUntil: 'domcontentloaded', timeout: 8000 });
-    await sleep(2500);
-    before = await blockingModalState(page);
-    if (!before) {
-      console.log('[wispr-dictate] primary recovery (reload) successfully unblocked dictation');
-      return null;
-    }
-  } catch (e) {
-    console.warn(`[wispr-dictate] reload recovery failed or timed out: ${e.message}`);
-  }
-
-  const afterReload = await dictationUIState(page);
-  await requirePreservedTakeRecovery(afterReload, page);
-  if (providerChallengeBlocked(page, afterReload)) throw makeBackendUnavailable('Provider access challenge requires human completion');
-  if (afterReload.text || afterReload.active || afterReload.submitted) throw makeBackendUnavailable('Existing draft or dictation activity prevents modal recovery');
-
-  // Tier 2: Fallback recovery — targeted modal close selectors and keyboard escape
-  const closeSelectors = [
-    '#modal-subscription-failure button[aria-label="Close"]',
-    '[data-testid="modal-subscription-failure"] button[aria-label="Close"]',
-    '#modal-subscription-failure [role="button"][aria-label="Close"]',
-    '[data-testid="modal-subscription-failure"] [role="button"][aria-label="Close"]',
-    '#modal-subscription-failure button:has-text("Close")',
-    '[data-testid="modal-subscription-failure"] button:has-text("Close")',
-    '#modal-subscription-failure button:has-text("Not now")',
-    '[data-testid="modal-subscription-failure"] button:has-text("Not now")',
-    '[role="dialog"] [data-testid="close-button"]',
-    '[role="dialog"] button[aria-label="Close"]',
-    '[role="dialog"] [role="button"][aria-label="Close"]',
-    '[role="dialog"] button:has-text("Close")',
-    '[role="dialog"] button:has-text("Dismiss")',
-    '[role="dialog"] button:has-text("Not now")',
-    '[role="dialog"] button:has-text("Done")',
-    '[data-testid="close-button"]',
-    'button[aria-label="Close"]',
-    'button[aria-label^="Dismiss "]'
-  ];
-  for (const sel of closeSelectors) {
-    try {
-      await page.locator(sel).first().click({ timeout: 800 });
+  // Tier 1 & Tier 2: fast, non-destructive dismissal for up to maxLayers stacked overlays.
+  for (let layer = 0; layer < maxLayers && before; layer++) {
+    const clicked = await clickSafeDismissInOverlay(page, before).catch(() => null);
+    if (clicked) {
       await sleep(250);
       const after = await blockingModalState(page);
-      if (!after) return null;
+      if (!after || after.id !== before.id || after.kind !== before.kind || after.testid !== before.testid || after.tag !== before.tag) {
+        cleared += 1;
+        console.log(`[wispr-dictate] dismissed ${blockerLabel(before)} via button "${clicked}"`);
+        before = after;
+        if (!before) {
+          recordRecovery(true, 'dismiss_button', firstBlocker, cleared);
+          return null;
+        }
+        continue;
+      }
+      before = after;
+    }
+
+    try {
+      await page.keyboard.press('Escape');
+      await sleep(250);
+      const afterEsc = await blockingModalState(page);
+      if (!afterEsc || afterEsc.id !== before.id || afterEsc.kind !== before.kind || afterEsc.testid !== before.testid || afterEsc.tag !== before.tag) {
+        cleared += 1;
+        console.log(`[wispr-dictate] dismissed ${blockerLabel(before)} via Escape`);
+        before = afterEsc;
+        if (!before) {
+          recordRecovery(true, 'escape', firstBlocker, cleared);
+          return null;
+        }
+        continue;
+      }
+      before = afterEsc;
     } catch (_) {}
+    break;
   }
-  try {
-    await page.keyboard.press('Escape');
-    await sleep(250);
-  } catch (_) {}
-  return blockingModalState(page);
+
+  // Tier 3: Fallback page reload only if direct dismiss + Escape did not clear the obstruction.
+  // Never reload over existing composer text (Tier 1/2 above are non-destructive).
+  if (before) {
+    const preReload = await dictationUIState(page);
+    if (preReload.text || preReload.active || preReload.submitted) {
+      recordRecovery(false, 'skipped_reload_draft', before, cleared);
+      throw makeBackendUnavailable('Existing draft or dictation activity prevents reload recovery');
+    }
+    try {
+      console.log(`[wispr-dictate] attempting fallback recovery (reload) for ${blockerLabel(before)}`);
+      await page.reload({ waitUntil: 'domcontentloaded', timeout: 8000 });
+      await sleep(2500);
+      const afterReload = await dictationUIState(page);
+      await requirePreservedTakeRecovery(afterReload, page);
+      if (providerChallengeBlocked(page, afterReload)) throw makeBackendUnavailable('Provider access challenge requires human completion');
+      if (afterReload.loggedOut) throw makeBackendUnavailable('Dictation service login requires human completion');
+      if (afterReload.text || afterReload.active || afterReload.submitted) throw makeBackendUnavailable('Existing draft or dictation activity prevents modal recovery');
+      before = await blockingModalState(page);
+      if (!before) {
+        console.log('[wispr-dictate] fallback recovery (reload) successfully unblocked dictation');
+        recordRecovery(true, 'reload', firstBlocker, cleared + 1);
+        return null;
+      }
+    } catch (e) {
+      if (e.code === 'backend_unavailable') throw e;
+      console.warn(`[wispr-dictate] reload recovery failed or timed out: ${e.message}`);
+    }
+  }
+
+  if (before) recordRecovery(false, 'failed', before, cleared);
+  return before;
 }
 
 async function ensureDictationUnblocked(page, owner) {
@@ -1176,13 +1410,54 @@ async function probe() {
     if (st.accountLoadError) return { browser: 'up', dictationService: 'blocked', blocker: 'transient account load error; automated recovery required' };
     if (st.settingsView || st.recordingView) return { browser: 'up', dictationService: 'blocked', blocker: 'voice settings or saved recordings view needs returning home' };
     if (st.pendingRecording || st.retry || st.providerStopped || st.viewRecording || st.recordingMedia) return { browser: 'up', dictationService: 'blocked', blocker: 'stopped or failed dictation awaiting recording recovery' };
-    if (blocker) return { browser: 'up', dictationService: 'blocked', blocker: blockerLabel(blocker) };
-    if (st.loggedOut) return { browser: 'up', dictationService: 'logged_out' };
+    const extraTabs = pages.filter(p => !p.isClosed() && p !== page && !isDictationServicePage(p) && !/^(?:blob:|data:(?:audio|video)\/)/i.test(p.url()) && !p._wisprWasServiceTab).length;
+    if (blocker) return { browser: 'up', dictationService: 'blocked', blocker: blockerLabel(blocker), extraTabs, ...recoveryStats() };
+    if (st.loggedOut) return { browser: 'up', dictationService: 'logged_out', extraTabs, ...recoveryStats() };
     const ready = Boolean(st.composer && st.start);
-    return { browser: 'up', dictationService: ready ? 'ready' : 'loading' };
+    return { browser: 'up', dictationService: ready ? 'ready' : 'loading', extraTabs, ...recoveryStats() };
   } catch (_) {
-    return { browser: 'down', dictationService: 'unreachable' };
+    return { browser: 'down', dictationService: 'unreachable', ...recoveryStats() };
   } finally { try { await b.close(); } catch (_) {} }
+}
+
+// Mutex-guarded idle recovery called by refreshHealth() when no dictation is in flight.
+async function autoRecoverIdle() {
+  if (!tryAcquire()) return { skipped: true };
+  try {
+    const page = await getPage();
+    let st = await dictationUIState(page).catch(() => ({}));
+    if (providerChallengeBlocked(page, st)) {
+      return { browser: 'up', dictationService: 'blocked', blocker: 'provider access challenge requires human completion', extraTabs: 0, ...recoveryStats() };
+    }
+    if (st.accountLoadError) {
+      await recoverMisloadedPage(page, null, MAIN_PAGE_OWNER).catch(() => {});
+      st = await dictationUIState(page).catch(() => ({}));
+    }
+    let blocker = await blockingModalState(page).catch(() => null);
+    if (blocker && !st.loggedOut && !st.active && !st.submitted && !st.pendingRecording && !st.settingsView && !st.recordingView) {
+      console.warn(`[wispr-dictate] idle recovery: ${blockerLabel(blocker)} blocks dictation; trying to dismiss`);
+      blocker = await dismissBlockingModal(page, MAIN_PAGE_OWNER).catch(() => blocker);
+      st = await dictationUIState(page).catch(() => ({}));
+    }
+    if (st.settingsView || st.recordingView) {
+      return { browser: 'up', dictationService: 'blocked', blocker: 'voice settings or saved recordings view needs returning home', extraTabs: 0, ...recoveryStats() };
+    }
+    if (st.pendingRecording || st.retry || st.providerStopped || st.viewRecording || st.recordingMedia) {
+      return { browser: 'up', dictationService: 'blocked', blocker: 'stopped or failed dictation awaiting recording recovery', extraTabs: 0, ...recoveryStats() };
+    }
+    if (blocker) {
+      return { browser: 'up', dictationService: 'blocked', blocker: blockerLabel(blocker), extraTabs: 0, ...recoveryStats() };
+    }
+    if (st.loggedOut) {
+      return { browser: 'up', dictationService: 'logged_out', extraTabs: 0, ...recoveryStats() };
+    }
+    const ready = Boolean(st.composer && st.start);
+    return { browser: 'up', dictationService: ready ? 'ready' : 'loading', extraTabs: 0, ...recoveryStats() };
+  } catch (e) {
+    return { browser: 'down', dictationService: 'unreachable', blocker: e.code === 'backend_unavailable' ? e.message : undefined, ...recoveryStats() };
+  } finally {
+    release();
+  }
 }
 
 async function warmupLanes() {
@@ -1215,7 +1490,7 @@ async function warmupLanes() {
   console.log(`[wispr-dictate] pre-warmed ${ok}/${tasks.length} lane(s); ${skipped} active lane(s) left untouched`);
 }
 
-module.exports = { transcribe, transcribeFile, startStream, pushAudio, stopStream, abortStream, probe, isBusy, batchBusy, lastResult, warmupLanes };
+module.exports = { transcribe, transcribeFile, startStream, pushAudio, stopStream, abortStream, probe, autoRecoverIdle, isBusy, batchBusy, lastResult, recoveryStats, warmupLanes, _internal: { blockerLabel, blockingModalState, dismissBlockingModal, normalizeServicePages, UNSAFE_DISMISS_RE, SAFE_DISMISS_EXACT_RE, MAIN_PAGE_OWNER, tryAcquire, release } };
 
 if (require.main === module) {
   const wav = process.argv[2];

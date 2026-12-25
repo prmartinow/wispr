@@ -166,18 +166,44 @@ async function internetOk() {
 }
 internetOk.failures = 0;
 internetOk.lastOk = 0;
-// browser/dictationService come from a read-only probe; skipped while a transcription is in flight (don't disturb it).
+// When idle, run mutex-guarded recovery (stray tab cleanup + modal dismissal) and probe.
+// When busy, preserve the last known browser/dictationService state instead of masking a blocker.
 async function refreshHealth() {
   const busy = dictate.isBusy();
-  let browser = 'up', dictationService = 'ready', dictationServiceBlocker = null;
+  let browser = _health.browser;
+  let dictationService = _health.dictationService;
+  let dictationServiceBlocker = _health.dictationServiceBlocker || null;
+  let extraTabs = _health.extraTabs || 0;
+  let lastRecovery = _health.lastRecovery || null;
+  let extraTabsClosed = _health.extraTabsClosed || 0;
   if (!busy) {
-    const p = await dictate.probe();
-    browser = p.browser;
-    dictationService = p.dictationService;
-    dictationServiceBlocker = p.blocker || null;
+    const p = typeof dictate.autoRecoverIdle === 'function' ? await dictate.autoRecoverIdle() : await dictate.probe();
+    if (p && !p.skipped) {
+      browser = p.browser;
+      dictationService = p.dictationService;
+      dictationServiceBlocker = p.blocker || null;
+      extraTabs = Number(p.extraTabs || 0);
+      lastRecovery = p.lastRecovery || null;
+      extraTabsClosed = Number(p.extraTabsClosed || 0);
+    }
   }
   const [mic, net] = await Promise.all([micOk(), internetOk()]);
-  _health = { ok: true, engine: ENGINE, browser, dictationService, ...(dictationServiceBlocker ? { dictationServiceBlocker } : {}), mic: mic ? 'ok' : 'missing', internet: net ? 'ok' : 'down', busy, lastDictation: dictate.lastResult(), checkedAt: new Date().toISOString() };
+  const ok = browser === 'up' && dictationService === 'ready' && mic && net;
+  _health = {
+    ok,
+    engine: ENGINE,
+    browser,
+    dictationService,
+    ...(dictationServiceBlocker ? { dictationServiceBlocker } : {}),
+    ...(extraTabs > 0 ? { extraTabs } : {}),
+    ...(lastRecovery ? { lastRecovery } : {}),
+    ...(extraTabsClosed > 0 ? { extraTabsClosed } : {}),
+    mic: mic ? 'ok' : 'missing',
+    internet: net ? 'ok' : 'down',
+    busy,
+    lastDictation: dictate.lastResult(),
+    checkedAt: new Date().toISOString()
+  };
 }
 setInterval(() => refreshHealth().catch(() => {}), 20000);
 refreshHealth().catch(() => {});
