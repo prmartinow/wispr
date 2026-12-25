@@ -86,8 +86,26 @@ class OwnerTests(unittest.IsolatedAsyncioTestCase):
         for value in ["", " ", "two words", self.config.phonic_key, self.config.dictation_token]:
             with self.assertRaises(ValueError):
                 owner.Config(value, self.config.dictation_token, self.config.phonic_key)
-        for value in vars(self.config).values():
+        for value in (self.config.app_token, self.config.dictation_token, self.config.phonic_key):
             self.assertNotIn(value, repr(self.config))
+
+    def test_optional_mtls_voice_config(self):
+        import ssl
+        from unittest.mock import patch
+        tls = ssl.create_default_context()
+        cfg = owner.Config(self.config.app_token, self.config.dictation_token, "", voice_tls=tls,
+                           voice_url="wss://voice.example.org/v1/sts/ws")
+        self.assertIs(cfg.voice_tls, tls)
+        with self.assertRaises(ValueError):
+            owner.Config(self.config.app_token, self.config.dictation_token, self.config.phonic_key,
+                         voice_url="ws://voice.example.org/v1/sts/ws")
+        with patch.dict(owner.os.environ, {
+            "WISPR_APP_TOKEN": self.config.app_token,
+            "WISPR_BEARER_TOKEN": self.config.dictation_token,
+            "PHONIC_TLS_CA": "/tmp/ca.crt",
+        }, clear=True):
+            with self.assertRaises(ValueError):
+                owner.Config.from_env()
 
     async def test_only_three_authenticated_routes(self):
         for method, path in [("GET", READY), ("GET", VOICE), ("POST", DICTATE)]:

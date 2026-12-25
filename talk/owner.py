@@ -3,6 +3,7 @@
 import asyncio
 import hmac
 import os
+import ssl
 from dataclasses import dataclass, field
 
 import aiohttp
@@ -22,16 +23,35 @@ class Config:
     app_token: str = field(repr=False)
     dictation_token: str = field(repr=False)
     phonic_key: str = field(repr=False)
+    voice_tls: ssl.SSLContext | None = field(default=None, repr=False)
+    voice_url: str | None = None
 
     def __post_init__(self):
-        values = vars(self).values()
-        if len(set(values)) != 3 or any(not v or not all("!" <= c <= "~" for c in v) for v in values):
-            raise ValueError("Set distinct nonempty app, dictation and voice credentials")
+        if self.voice_tls is None:
+            values = (self.app_token, self.dictation_token, self.phonic_key)
+            if len(set(values)) != 3 or any(not v or not all("!" <= c <= "~" for c in v) for v in values):
+                raise ValueError("Set distinct nonempty app, dictation and voice credentials")
+        else:
+            values = (self.app_token, self.dictation_token)
+            if len(set(values)) != 2 or any(not v or not all("!" <= c <= "~" for c in v) for v in values):
+                raise ValueError("Set distinct nonempty app and dictation credentials")
+        if self.voice_url is not None and not self.voice_url.startswith("wss://"):
+            raise ValueError("Voice endpoint must use wss://")
 
     @classmethod
     def from_env(cls):
+        url = os.environ.get("PHONIC_URL") or None
+        tls_vars = ("PHONIC_TLS_CA", "PHONIC_TLS_CERT", "PHONIC_TLS_KEY")
+        present = [name for name in tls_vars if os.environ.get(name)]
+        if present:
+            if len(present) != len(tls_vars):
+                raise ValueError("Set PHONIC_TLS_CA, PHONIC_TLS_CERT and PHONIC_TLS_KEY together")
+            tls = ssl.create_default_context(cafile=os.environ["PHONIC_TLS_CA"])
+            tls.load_cert_chain(os.environ["PHONIC_TLS_CERT"], os.environ["PHONIC_TLS_KEY"])
+            return cls(os.environ["WISPR_APP_TOKEN"], os.environ["WISPR_BEARER_TOKEN"],
+                       "", voice_tls=tls, voice_url=url)
         return cls(os.environ["WISPR_APP_TOKEN"], os.environ["WISPR_BEARER_TOKEN"],
-                   os.environ["PHONIC_API_KEY"])
+                   os.environ["PHONIC_API_KEY"], voice_url=url)
 
 
 class Phone:
@@ -62,7 +82,8 @@ class Phone:
 
     async def talk(self, config):
         first = await asyncio.wait_for(self.frames.get(), MIC_WAIT_SECONDS)
-        await converse(self.microphone(first), self, self.notify, config.phonic_key, PHONIC_URL)
+        auth = config.voice_tls if config.voice_tls is not None else config.phonic_key
+        await converse(self.microphone(first), self, self.notify, auth, config.voice_url or PHONIC_URL)
 
     def clear_queue(self):
         self.turn += 1

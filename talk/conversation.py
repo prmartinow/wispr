@@ -134,10 +134,15 @@ class Playback:
                 raise RuntimeError("Phonic session failed")
 
 
-async def converse(stream, source, notify, key, url):
-    headers = {"Authorization": f"Bearer {key}"}
-    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=8)) as http:
-        async with http.ws_connect(url, headers=headers, heartbeat=20, max_msg_size=512_000) as ws:
+async def converse(stream, source, notify, auth, url):
+    async def reject_redirect(*args):
+        raise ValueError("Voice redirects are disabled")
+
+    trace = aiohttp.TraceConfig()
+    trace.on_request_redirect.append(reject_redirect)
+    connect_args = {"ssl": auth} if hasattr(auth, "wrap_socket") else {"headers": {"Authorization": f"Bearer {auth}"}}
+    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=8), trace_configs=[trace]) as http:
+        async with http.ws_connect(url, heartbeat=20, max_msg_size=512_000, **connect_args) as ws:
             await ws.send_json(CONFIG)
             async with asyncio.timeout(8):
                 while True:
