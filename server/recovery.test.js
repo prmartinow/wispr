@@ -10,6 +10,8 @@ const {
   blockingModalState,
   dismissBlockingModal,
   normalizeServicePages,
+  clearComposer,
+  clearComposerAfterScrape,
   UNSAFE_DISMISS_RE,
   SAFE_DISMISS_EXACT_RE,
   MAIN_PAGE_OWNER,
@@ -362,4 +364,183 @@ test('normalizeServicePages closes extension update tabs, preserves blob/login t
   assert.equal(loginRedirectPage._closed, false);
   assert.ok(servicePage._events.includes('bring-to-front'));
   assert.ok(dictate.recoveryStats().extraTabsClosed >= 1);
+});
+
+function makeComposerTestPage({ initialText, clearThrows = false, clickThrows = false, allowFocus = true, focusClears = true, overlay = null }) {
+  let text = initialText;
+  let activeEl = null;
+  let overlayOpen = Boolean(overlay);
+  const warnings = [];
+  const events = [];
+  let taggedEl = null;
+
+  const composerEl = {
+    nodeType: 1,
+    tagName: 'DIV',
+    id: 'composer',
+    getAttribute: k => (k === 'role' ? 'textbox' : null),
+    getBoundingClientRect: () => ({ left: 10, top: 200, width: 200, height: 100 }),
+    contains: o => o === composerEl,
+    focus: () => {
+      if (allowFocus && !overlayOpen) activeEl = composerEl;
+    },
+  };
+  const closeBtn = overlay ? {
+    nodeType: 1,
+    tagName: 'BUTTON',
+    innerText: overlay.buttonText || 'Close dialog',
+    textContent: overlay.buttonText || 'Close dialog',
+    disabled: false,
+    getAttribute: k => (k === 'aria-label' ? null : null),
+    setAttribute: (k, v) => { if (k === 'data-wispr-dismiss') taggedEl = closeBtn; },
+    removeAttribute: () => { taggedEl = null; },
+    getBoundingClientRect: () => ({ left: 10, top: 10, width: 80, height: 30 }),
+    click: () => { events.push('dismiss-overlay'); overlayOpen = false; },
+  } : null;
+  const ovEl = overlay ? {
+    nodeType: 1,
+    tagName: 'DIV',
+    id: overlay.id || 'radix-modal',
+    innerText: overlay.text || '',
+    textContent: overlay.text || '',
+    parentElement: { nodeType: 1, contains: () => true },
+    getAttribute: k => (k === 'role' ? 'dialog' : (k === 'data-state' ? 'open' : null)),
+    getBoundingClientRect: () => ({ left: 0, top: 0, width: 500, height: 400 }),
+    contains: o => o === ovEl || o === closeBtn,
+    closest: sel => (sel.includes('[role="dialog"]') ? ovEl : null),
+    querySelectorAll: () => (closeBtn ? [closeBtn] : []),
+  } : null;
+  const composerLoc = {
+    isVisible: async () => true,
+    clear: async () => {
+      events.push('clear');
+      if (clearThrows) throw new Error('clear unsupported');
+      if (!overlayOpen && !clickThrows) text = '';
+    },
+    click: async () => {
+      events.push('click');
+      if (clickThrows || overlayOpen) throw new Error('intercepted');
+      activeEl = composerEl;
+    },
+    evaluate: async fn => {
+      const src = fn.toString();
+      const prevDoc = global.document;
+      global.document = { get activeElement() { return activeEl; } };
+      try {
+        if (src.includes('el.focus')) {
+          events.push('focus');
+          return fn(composerEl);
+        }
+        return fn({ value: text, innerText: text, textContent: text });
+      } finally {
+        global.document = prevDoc;
+      }
+    },
+  };
+  const page = {
+    _events: events,
+    _warnings: warnings,
+    _getText: () => text,
+    isClosed: () => false,
+    locator: sel => {
+      if (sel.includes('data-wispr-dismiss')) {
+        return { first: () => ({ click: async () => { assert.ok(taggedEl); taggedEl.click(); } }) };
+      }
+      return {
+        count: async () => 1,
+        nth: () => composerLoc,
+        first: () => composerLoc,
+      };
+    },
+    keyboard: {
+      press: async key => {
+        events.push(`key:${key}`);
+        if (key === 'Backspace' && activeEl === composerEl && focusClears && !overlayOpen) text = '';
+      },
+    },
+    evaluate: async (fn, arg) => {
+      const src = fn.toString();
+      if (src.includes('pendingRecording')) {
+        return {
+          text, composer: true, start: true, finish: false, cancel: false, retry: false,
+          providerStopped: false, viewRecording: false, settingsView: false, recordingView: false,
+          accountLoadError: false, pendingRecording: false, recordingMedia: false, pendingHome: false,
+          challenge: false, loggedOut: false, transcribeAndSend: false, transcribing: false,
+          recording: false, active: false, cancelDisabled: false, submitted: false,
+        };
+      }
+      const prevDoc = global.document;
+      const prevWin = global.window;
+      global.document = {
+        body: { nodeType: 1, contains: () => true },
+        documentElement: { nodeType: 1 },
+        getElementById: id => (overlayOpen && ovEl && ovEl.id === id ? ovEl : null),
+        querySelector: sel => {
+          if (sel.includes('Dictate')) return null;
+          if (sel.includes('textbox') || sel.includes('prompt-textarea')) return composerEl;
+          if (sel.includes('[role="dialog"]')) return overlayOpen ? ovEl : null;
+          if (sel.includes('data-wispr-dismiss')) return taggedEl;
+          return null;
+        },
+        querySelectorAll: sel => {
+          if (sel.includes('data-wispr-dismiss')) return taggedEl ? [taggedEl] : [];
+          if (sel.includes('[role="dialog"]')) return overlayOpen ? [ovEl] : [];
+          return [];
+        },
+        elementFromPoint: () => (overlayOpen ? ovEl : composerEl),
+      };
+      global.window = {
+        innerWidth: 1280,
+        innerHeight: 800,
+        getComputedStyle: () => ({ display: 'block', visibility: 'visible', opacity: '1', position: 'static', pointerEvents: 'auto' }),
+      };
+      try {
+        return fn(arg);
+      } finally {
+        global.document = prevDoc;
+        global.window = prevWin;
+      }
+    },
+  };
+  return page;
+}
+
+test('clearComposer falls back to non-pointer focus when clear and click fail', async () => {
+  const page = makeComposerTestPage({ initialText: 'hello world', clearThrows: true, clickThrows: true });
+  const ok = await clearComposer(page);
+  assert.equal(ok, true);
+  assert.equal(page._getText(), '');
+  assert.ok(page._events.includes('focus'));
+  assert.ok(page._events.includes('key:Backspace'));
+});
+
+test('clearComposerAfterScrape dismisses blocking overlay and clears composer on retry', async () => {
+  const page = makeComposerTestPage({
+    initialText: 'completed transcript',
+    clearThrows: true,
+    clickThrows: false,
+    overlay: { id: 'radix-post', buttonText: 'Close dialog' },
+  });
+  const ok = await withMainLane(() => clearComposerAfterScrape(page, MAIN_PAGE_OWNER));
+  assert.equal(ok, true);
+  assert.equal(page._getText(), '');
+  assert.ok(page._events.includes('dismiss-overlay'));
+});
+
+test('clearComposer logs reason and remainingChars without leaking dictated text on persistent failure', async () => {
+  const secret = 'sensitive dictated words';
+  const page = makeComposerTestPage({ initialText: secret, clearThrows: true, clickThrows: true, allowFocus: false });
+  const logged = [];
+  const origWarn = console.warn;
+  console.warn = (...args) => logged.push(args.join(' '));
+  try {
+    const ok = await clearComposer(page);
+    assert.equal(ok, false);
+  } finally {
+    console.warn = origWarn;
+  }
+  assert.equal(logged.length, 1);
+  assert.match(logged[0], /reason=focus_not_acquired/);
+  assert.match(logged[0], new RegExp(`remainingChars=${secret.length}`));
+  assert.ok(!logged[0].includes(secret));
 });

@@ -954,20 +954,78 @@ async function ensureDictationUnblocked(page, owner) {
 
 async function clearComposer(page) {
   const composer = await findComposer(page);
-  if (!composer) return false;
+  if (!composer) {
+    console.warn('[wispr-dictate] clearComposer failed: reason=composer_missing');
+    return false;
+  }
+  let reason = 'still_non_empty';
   try {
-    await composer.clear({ timeout: 3000 }).catch(() => {});
-  } catch (_) {}
-  const text = await readComposerText(composer);
+    await composer.clear({ timeout: 3000 });
+  } catch (e) {
+    reason = `clear_error:${e.message || e}`;
+  }
+  let text = await readComposerText(composer);
   if (text === '') return true;
-  if (text === null) return false;
+  if (text === null) {
+    console.warn('[wispr-dictate] clearComposer failed: reason=unreadable_after_clear');
+    return false;
+  }
   try {
     await composer.click({ timeout: 2000 });
     await page.keyboard.press('ControlOrMeta+A');
     await page.keyboard.press('Backspace');
-  } catch (_) {}
-  const textAfter = await readComposerText(composer);
-  return textAfter === '';
+  } catch (e) {
+    reason = `click_error:${e.message || e}`;
+  }
+  text = await readComposerText(composer);
+  if (text === '') return true;
+  if (text === null) {
+    console.warn('[wispr-dictate] clearComposer failed: reason=unreadable_after_click');
+    return false;
+  }
+  // Non-pointer fallback for ProseMirror when a pointer click is blocked or ignored.
+  try {
+    const focused = await composer.evaluate(el => {
+      if (!el || typeof el.focus !== 'function') return false;
+      el.focus();
+      return document.activeElement === el;
+    });
+    if (focused) {
+      await page.keyboard.press('ControlOrMeta+A');
+      await page.keyboard.press('Backspace');
+    } else {
+      reason = 'focus_not_acquired';
+    }
+  } catch (e) {
+    reason = `focus_error:${e.message || e}`;
+  }
+  text = await readComposerText(composer);
+  if (text === '') return true;
+  const remaining = text === null ? 'unknown' : text.length;
+  console.warn(`[wispr-dictate] clearComposer failed: reason=${reason} remainingChars=${remaining}`);
+  return false;
+}
+
+async function clearComposerAfterScrape(page, owner = null) {
+  let cleared = await clearComposer(page).catch(err => {
+    console.warn(`[wispr-dictate] post-scrape clear threw: ${err.message || err}`);
+    return false;
+  });
+  if (!cleared && owner) {
+    const blocker = await blockingModalState(page).catch(() => null);
+    if (blocker) {
+      console.warn(`[wispr-dictate] post-scrape clear blocked by ${blockerLabel(blocker)}; retrying after dismiss`);
+      await dismissBlockingModal(page, owner).catch(() => {});
+      cleared = await clearComposer(page).catch(err => {
+        console.warn(`[wispr-dictate] post-scrape clear retry threw: ${err.message || err}`);
+        return false;
+      });
+    }
+  }
+  if (!cleared) {
+    console.warn('[wispr-dictate] post-scrape composer still not empty');
+  }
+  return cleared;
 }
 
 // self-heal: if a previous run left dictation active (e.g. client abandoned), cancel it, then clear.
@@ -1107,7 +1165,7 @@ async function startDictation(page, signal, owner) {
     throw e;
   }
 }
-async function submitAndScrape(page, timeoutMs = 40000, signal, hooks = {}, audioDurationMs = 0) {
+async function submitAndScrape(page, timeoutMs = 40000, signal, hooks = {}, audioDurationMs = 0, owner = null) {
   throwIfAborted(signal);
   let submitted = false;
   let lastFinishClick = 0;
@@ -1219,7 +1277,7 @@ async function submitAndScrape(page, timeoutMs = 40000, signal, hooks = {}, audi
       const raw = await composerText(page);
       if (typeof raw === 'string') text = raw;
     }
-    await clearComposer(page).catch(() => {});
+    await clearComposerAfterScrape(page, owner);
     return text || '';
   } finally {
     page.off('response', onTranscribeResponse);
@@ -1255,7 +1313,7 @@ async function transcribeFile(file, audio = {}, options = {}) {
     await playWavFile(file, durationMs, signal, lane ? lane.sink : SINK);
     await abortableSleep(1200, signal);
     const scrapeMs = Math.max(40000, Math.min(180000, Math.round(durationMs * 0.25) + 30000));
-    const text = await submitAndScrape(page, scrapeMs, signal, {}, durationMs);
+    const text = await submitAndScrape(page, scrapeMs, signal, {}, durationMs, lane || MAIN_PAGE_OWNER);
     console.log(`[wispr-dictate] batch ${laneLabel} final text=${text ? text.length : 0} ms=${Date.now() - t0}`);
     recordResult(!!(text && text.length), Date.now() - t0, text ? undefined : 'empty transcript');
     if (lane) {
@@ -1361,7 +1419,7 @@ async function stopStream(s, hooks = {}) {
     const audioMs = (s.bytesWritten || 0) / BYTES_PER_MS;
     const text = await submitAndScrape(s.page, 40000, undefined, {
       onSubmitted: hooks.onSubmitting
-    }, audioMs);
+    }, audioMs, MAIN_PAGE_OWNER);
     console.log(`[wispr-dictate] stream stop drain=${drainMs}ms mode=${mode} tail=${tailMs}ms silence=${endSilenceMs}ms text=${text ? text.length : 0}`);
     recordResult(!!(text && text.length), Date.now() - s.t0, text ? undefined : 'empty transcript');
     return { text, duration_ms: Date.now() - s.t0 };
@@ -1490,7 +1548,7 @@ async function warmupLanes() {
   console.log(`[wispr-dictate] pre-warmed ${ok}/${tasks.length} lane(s); ${skipped} active lane(s) left untouched`);
 }
 
-module.exports = { transcribe, transcribeFile, startStream, pushAudio, stopStream, abortStream, probe, autoRecoverIdle, isBusy, batchBusy, lastResult, recoveryStats, warmupLanes, _internal: { blockerLabel, blockingModalState, dismissBlockingModal, normalizeServicePages, UNSAFE_DISMISS_RE, SAFE_DISMISS_EXACT_RE, MAIN_PAGE_OWNER, tryAcquire, release } };
+module.exports = { transcribe, transcribeFile, startStream, pushAudio, stopStream, abortStream, probe, autoRecoverIdle, isBusy, batchBusy, lastResult, recoveryStats, warmupLanes, _internal: { blockerLabel, blockingModalState, dismissBlockingModal, normalizeServicePages, clearComposer, clearComposerAfterScrape, UNSAFE_DISMISS_RE, SAFE_DISMISS_EXACT_RE, MAIN_PAGE_OWNER, tryAcquire, release } };
 
 if (require.main === module) {
   const wav = process.argv[2];
