@@ -46,7 +46,7 @@ internal object TalkApi {
         .callTimeout(15, TimeUnit.SECONDS)
         .build()
 
-    private val roomName = Regex("wispr-talk-[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}")
+    private val roomName = Regex("wispr-voice-[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}")
 
     // Keep the device certificate on the configured origin. LiveKit uses the
     // separate client above and only receives its short-lived participant grant.
@@ -56,9 +56,13 @@ internal object TalkApi {
         client.newBuilder().callTimeout(130, TimeUnit.SECONDS).readTimeout(120, TimeUnit.SECONDS).build()
     }
 
-    suspend fun relay(app: android.content.Context, notice: (JSONObject) -> Unit): RelayCall {
-        val client = withContext(Dispatchers.IO) { service }
-        return RelayCall(app, client, BuildConfig.PUBLIC_ORIGIN + "/v1/app/voice", notice)
+    fun end(id: String) {
+        val request = Request.Builder().url(BuildConfig.PUBLIC_ORIGIN + "/v1/app/room")
+            .header("X-Request-ID", id).delete().build()
+        service.newCall(request).enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) = Unit
+            override fun onResponse(call: Call, response: Response) = response.close()
+        })
     }
 
     suspend fun ready(): Boolean = withContext(Dispatchers.IO) {
@@ -68,8 +72,8 @@ internal object TalkApi {
         call.execute().use { it.code == 204 }
     }
 
-    suspend fun open(): Grant {
-        val data = post("room", ByteArray(0).toRequestBody())
+    suspend fun open(id: String): Grant {
+        val data = post("room", ByteArray(0).toRequestBody(), id)
         return try {
             val url = data.get("url") as String
             val token = data.get("token") as String
@@ -89,10 +93,10 @@ internal object TalkApi {
             ?: throw TalkFailure(NO_TRANSCRIPT)
     }
 
-    private suspend fun post(action: String, body: RequestBody): JSONObject = withContext(Dispatchers.IO) {
+    private suspend fun post(action: String, body: RequestBody, id: String? = null): JSONObject = withContext(Dispatchers.IO) {
         if (!validEndpoint(BuildConfig.PUBLIC_ORIGIN)) throw TalkFailure("This build has no voice service.")
         val request = Request.Builder().url(BuildConfig.PUBLIC_ORIGIN + "/v1/app/" + action)
-            .post(body).build()
+            .apply { if (id != null) header("X-Request-ID", id) }.post(body).build()
         val call = service.newCall(request)
         if (action == "room") call.timeout().timeout(15, TimeUnit.SECONDS)
         suspendCancellableCoroutine { continuation ->
@@ -118,6 +122,7 @@ internal object TalkApi {
 
     internal fun readResult(response: Response, action: String): JSONObject {
         if (action == "dictate" && response.code == 504) throw TalkFailure(NO_TRANSCRIPT)
+        if (action == "room" && response.code == 503) throw TalkFailure("Voice is unavailable. Try again later.")
         when (response.code) {
             200 -> Unit
             401, 403 -> throw TalkFailure("This device hasn’t been approved for wispr.")

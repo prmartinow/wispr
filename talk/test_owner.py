@@ -1,7 +1,5 @@
 """Loopback HTTP and WebSocket tests with synthetic audio and throwaway credentials."""
 
-import asyncio
-import base64
 import secrets
 import unittest
 from unittest.mock import patch
@@ -11,7 +9,6 @@ from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer
 
 import owner
-from conversation import CONFIG, FRAME_BYTES
 
 VOICE = "/v1/app/voice"
 DICTATE = "/v1/app/dictate"
@@ -28,22 +25,10 @@ def upload(*names):
 
 class OwnerTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
-        self.config = owner.Config(*(secrets.token_hex(32) for _ in range(3)))
+        self.config = owner.Config(*(secrets.token_hex(32) for _ in range(2)))
         self.headers = {"Authorization": f"Bearer {self.config.app_token}"}
-        self.events = asyncio.Queue()
-        self.closed = asyncio.Event()
         self.posts = []
         self.result = 200
-
-        async def provider(request):
-            socket = web.WebSocketResponse()
-            await socket.prepare(request)
-            try:
-                async for msg in socket:
-                    self.events.put_nowait((socket, request.headers["Authorization"], msg.json()))
-            finally:
-                self.closed.set()
-            return socket
 
         async def dictate(request):
             form = await request.multipart()
@@ -58,144 +43,20 @@ class OwnerTests(unittest.IsolatedAsyncioTestCase):
             return web.Response()
 
         fake = web.Application()
-        fake.router.add_get("/phonic", provider)
         fake.router.add_post("/transcribe", dictate)
         fake.router.add_route("*", "/redirect", redirect)
         server = await self.enterAsyncContext(TestServer(fake))
-        self.enterContext(patch("owner.PHONIC_URL", str(server.make_url("/phonic").with_scheme("ws"))))
         self.enterContext(patch("owner.TRANSCRIBE_URL", str(server.make_url("/transcribe"))))
         app = owner.make_app(self.config)
         self.client = await self.enterAsyncContext(TestClient(TestServer(app)))
 
-    async def connect(self):
-        return await self.client.ws_connect(VOICE, headers=self.headers)
-
-    async def start(self):
-        phone = await self.connect()
-        await phone.send_bytes(PCM)
-        upstream, header, hello = await asyncio.wait_for(self.events.get(), 1)
-        self.assertEqual(header, f"Bearer {self.config.phonic_key}")
-        self.assertEqual(hello, CONFIG)
-        await upstream.send_json({"type": "ready_to_start_conversation"})
-        self.assertEqual(await phone.receive_json(timeout=1), {"status": "voice_ready"})
-        _, _, chunk = await asyncio.wait_for(self.events.get(), 1)
-        self.assertEqual(base64.b64decode(chunk["audio"]), PCM)
-        return phone, upstream
-
-    def test_separate_credentials(self):
-        for value in ["", " ", "two words", self.config.phonic_key, self.config.dictation_token]:
-            with self.assertRaises(ValueError):
-                owner.Config(value, self.config.dictation_token, self.config.phonic_key)
-        for value in (self.config.app_token, self.config.dictation_token, self.config.phonic_key):
-            self.assertNotIn(value, repr(self.config))
-
-    def test_optional_mtls_voice_config(self):
-        import ssl
-        from unittest.mock import patch
-        tls = ssl.create_default_context()
-        cfg = owner.Config(self.config.app_token, self.config.dictation_token, "", voice_tls=tls,
-                           voice_url="wss://voice.example.org/v1/sts/ws")
-        self.assertIs(cfg.voice_tls, tls)
-        with self.assertRaises(ValueError):
-            owner.Config(self.config.app_token, self.config.dictation_token, self.config.phonic_key,
-                         voice_url="ws://voice.example.org/v1/sts/ws")
-        with patch.dict(owner.os.environ, {
-            "WISPR_APP_TOKEN": self.config.app_token,
-            "WISPR_BEARER_TOKEN": self.config.dictation_token,
-            "PHONIC_TLS_CA": "/tmp/ca.crt",
-        }, clear=True):
-            with self.assertRaises(ValueError):
-                owner.Config.from_env()
-
-    async def test_only_three_authenticated_routes(self):
-        for method, path in [("GET", READY), ("GET", VOICE), ("POST", DICTATE)]:
-            for headers in [{}, {"Authorization": f"Bearer {self.config.dictation_token}"}]:
-                self.assertEqual((await self.client.request(method, path, headers=headers)).status, 401)
-        self.assertEqual((await self.client.get(READY, headers=self.headers)).status, 204)
-        self.assertEqual((await self.client.head(READY, headers=self.headers)).status, 405)
-        self.assertEqual((await self.client.post("/v1/app/room", headers=self.headers)).status, 404)
-        self.assertEqual((await self.client.get(VOICE, headers=self.headers)).status, 400)
-        with self.assertRaises(aiohttp.WSServerHandshakeError) as error:
-            await self.client.ws_connect(VOICE, headers=self.headers, origin="https://example.org")
-        self.assertEqual(error.exception.status, 403)
-        self.assertTrue(self.events.empty())
+    async def test_unavailable(self):
+        socket = await self.client.ws_connect(VOICE, headers=self.headers)
+        self.assertEqual(await socket.receive_json(), {"status": "voice_unavailable"})
+        self.assertEqual((await socket.receive()).type, aiohttp.WSMsgType.CLOSE)
+        for headers, status in [({}, 401), (self.headers, 503), ({**self.headers, "Origin": "null"}, 403)]:
+            self.assertEqual((await self.client.post("/v1/app/room", headers=headers)).status, status)
         self.assertFalse(self.posts)
-
-    async def test_one_call_and_no_paid_connection_before_mic(self):
-        with patch("owner.MIC_WAIT_SECONDS", .15):
-            phone = await self.connect()
-            with self.assertRaises(aiohttp.WSServerHandshakeError) as error:
-                await self.connect()
-            self.assertEqual(error.exception.status, 409)
-            self.assertEqual(await phone.receive_json(timeout=1), {"status": "voice_unavailable"})
-            await phone.close()
-        self.assertTrue(self.events.empty())
-        self.assertFalse(self.closed.is_set())
-
-    async def test_bad_first_frame(self):
-        for packet in ("text", b"", PCM[:-2], PCM + b"ab"):
-            # A close handshake can finish on the phone before its server task exits.
-            async with asyncio.timeout(1):
-                while True:
-                    try:
-                        phone = await self.connect()
-                        break
-                    except aiohttp.WSServerHandshakeError as error:
-                        self.assertEqual(error.status, 409)
-                        await asyncio.sleep(.01)
-            if isinstance(packet, str):
-                await phone.send_str(packet)
-            else:
-                await phone.send_bytes(packet)
-            self.assertEqual((await phone.receive(timeout=1)).type, aiohttp.WSMsgType.CLOSE)
-            await phone.close()
-        self.assertTrue(self.events.empty())
-        self.assertFalse(self.closed.is_set())
-
-    async def test_bidirectional_pcm_status_interrupt_and_close(self):
-        async with asyncio.timeout(3):
-            phone, upstream = await self.start()
-            await phone.send_bytes(PCM[::-1])
-            _, _, chunk = await self.events.get()
-            self.assertEqual(base64.b64decode(chunk["audio"]), PCM[::-1])
-            await upstream.send_json({"type": "user_finished_speaking"})
-            self.assertEqual(await phone.receive_json(), {"status": "thinking"})
-            await upstream.send_json({"type": "assistant_started_speaking"})
-            audio = base64.b64encode(PCM * 15).decode()
-            await upstream.send_json({"type": "audio_chunk", "audio": audio})
-            self.assertEqual(await phone.receive_json(), {"status": "speaking"})
-            self.assertEqual(await phone.receive_bytes(), PCM)
-            await upstream.send_json({"type": "user_started_speaking"})
-            while (msg := await phone.receive()).type == aiohttp.WSMsgType.BINARY:
-                self.assertEqual(msg.data, PCM)
-            self.assertEqual(msg.json(), {"status": "interrupt"})
-            self.assertEqual(await phone.receive_json(), {"status": "listening"})
-            await upstream.send_json({"type": "audio_chunk", "audio": audio})
-            await upstream.send_json({"type": "assistant_started_speaking"})
-            await upstream.send_json({"type": "audio_chunk", "audio": base64.b64encode(PCM + b"ab").decode()})
-            await upstream.send_json({"type": "assistant_finished_speaking"})
-            self.assertEqual(await phone.receive_json(), {"status": "speaking"})
-            self.assertEqual(await phone.receive_bytes(), PCM)
-            self.assertEqual(await phone.receive_bytes(), b"ab")
-            self.assertEqual(await phone.receive_json(), {"status": "listening"})
-            await upstream.send_json({"type": "assistant_ended_conversation"})
-            self.assertEqual(await phone.receive_json(), {"status": "call_ended"})
-            await phone.close()
-            await self.closed.wait()
-
-    async def test_disconnect_during_provider_start(self):
-        phone = await self.connect()
-        await phone.send_bytes(PCM)
-        await asyncio.wait_for(self.events.get(), 1)
-        await phone.close()
-        await asyncio.wait_for(self.closed.wait(), 1)
-
-    async def test_total_time_limit(self):
-        with patch("owner.CALL_LIMIT_SECONDS", .2):
-            phone, _ = await self.start()
-            self.assertEqual(await phone.receive_json(timeout=1), {"status": "call_ended"})
-            await phone.close()
-            await asyncio.wait_for(self.closed.wait(), 1)
 
     async def test_dictation_rebuilds_upload_and_filters_response(self):
         headers = {**self.headers, "Cookie": "client=omit", "X-App": "omit"}
@@ -220,7 +81,59 @@ class OwnerTests(unittest.IsolatedAsyncioTestCase):
         for body, expected in [(b"audio", 415), (upload("wrong"), 400), (upload("audio", "audio"), 400)]:
             result = await self.client.post(DICTATE, headers=self.headers, data=body)
             self.assertEqual(result.status, expected)
-        with patch("owner.MAX_UPLOAD", FRAME_BYTES):
+        with patch("owner.MAX_UPLOAD", len(PCM)):
             result = await self.client.post(DICTATE, headers=self.headers, data=upload("audio"))
             self.assertEqual(result.status, 413)
         self.assertFalse(self.posts)
+
+
+class AdmissionTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        import uuid
+        from unittest.mock import AsyncMock, MagicMock
+        from livekit import api
+        self.backend = MagicMock()
+        self.backend.room.create_room = AsyncMock()
+        self.backend.room.delete_room = AsyncMock()
+        self.backend.agent_dispatch.list_dispatch = AsyncMock(return_value=[
+            api.AgentDispatch(id='dispatch', agent_name='wispr-phonic')])
+        self.key = secrets.token_hex(16)
+        self.secret = secrets.token_hex(32)
+        self.enterContext(patch.dict('os.environ', WISPR_ROOM_URL='wss://rtc.example.org',
+                                     WISPR_ROOM_KEY=self.key, WISPR_ROOM_SECRET=self.secret))
+        service = self.enterContext(patch('livekit.api.LiveKitAPI'))
+        service.return_value.__aenter__.return_value = self.backend
+        config = owner.Config(secrets.token_hex(16), secrets.token_hex(16))
+        self.headers = {'Authorization': 'Bearer ' + config.app_token, 'X-Request-ID': str(uuid.uuid4())}
+        self.client = await self.enterAsyncContext(TestClient(TestServer(owner.make_app(config))))
+        self.path = '/v1/app/room'
+
+    async def test_private_grant_and_teardown(self):
+        import jwt
+        import json
+        import uuid
+        response = await self.client.post(self.path, headers=self.headers)
+        self.assertEqual(response.status, 200)
+        result = await response.json()
+        self.assertEqual(set(result), {'url', 'room', 'token'})
+        claims = jwt.decode(result['token'], self.secret, algorithms=['HS256'], issuer=self.key)
+        grant = claims['video']
+        self.assertEqual(grant['canPublishSources'], ['microphone'])
+        self.assertFalse(grant['canPublishData'])
+        self.assertTrue(grant['canSubscribe'])
+        request = self.backend.room.create_room.call_args.args[0]
+        self.assertEqual(request.name, grant['room'])
+        self.assertEqual(request.name, result['room'])
+        self.assertEqual(request.agents[0].agent_name, 'wispr-phonic')
+        self.assertEqual(json.loads(request.agents[0].metadata)['participant_identity'], claims['sub'])
+        other = {**self.headers, 'X-Request-ID': str(uuid.uuid4())}
+        self.assertEqual((await self.client.delete(self.path, headers=other)).status, 404)
+        self.assertEqual((await self.client.delete(self.path, headers=self.headers)).status, 204)
+        self.assertEqual((await self.client.post(self.path, headers=self.headers)).status, 409)
+        self.backend.room.create_room.assert_awaited_once()
+        self.backend.room.delete_room.assert_awaited_once()
+
+    async def test_unconfirmed_dispatch(self):
+        self.backend.agent_dispatch.list_dispatch.return_value = []
+        self.assertEqual((await self.client.post(self.path, headers=self.headers)).status, 503)
+        self.backend.room.delete_room.assert_awaited_once()

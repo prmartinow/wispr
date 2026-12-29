@@ -10,7 +10,7 @@
 
     @device {
         expression `{http.request.tls.client.fingerprint} == "{$WISPR_DEVICE_SHA256}"`
-        path /v1/app/ready /v1/app/dictate /v1/app/voice
+        path /v1/app/ready /v1/app/dictate /v1/app/voice /v1/app/room
     }
     handle @device {
         request_body {

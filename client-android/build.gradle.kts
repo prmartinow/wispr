@@ -22,8 +22,6 @@ android {
         versionCode = 3
         versionName = "0.3"
         buildConfigField("String", "PUBLIC_ORIGIN", "\"$origin\"")
-        val liveKit = providers.gradleProperty("wisprLiveKit").orNull?.toBooleanStrict() ?: false
-        buildConfigField("boolean", "USE_LIVEKIT", liveKit.toString())
     }
     buildTypes {
         release {

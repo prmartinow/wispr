@@ -10,8 +10,9 @@ Never accept a client-supplied identity or an arbitrary upstream URL.
 | --- | --- |
 | `GET /v1/app/ready` | 204. Checks authorization and service reachability without calling a provider. |
 | `POST /v1/app/dictate` | JSON with a single string field, `text`. Send the [batch WAV](transcribe.md) as the sole multipart field, `audio`. Limit the request to 9,000,000 bytes. |
-| `GET /v1/app/voice` | Upgrade to a WebSocket on this same host. One active call per service. |
-| Optional `POST /v1/app/room` | An empty request to a separately deployed [LiveKit room issuer](talk.md). This requires a separate upstream credential. The default device service does not provide it. |
+| `GET /v1/app/voice` | Older apps receive `voice_unavailable` and a close frame. |
+| `POST /v1/app/room` | Empty body with a fresh UUIDv4 `X-Request-ID`. Returns only `url`, `room`, `token`. |
+| `DELETE /v1/app/room` | End the active room using the same request ID. Returns 204. |
 
 No query parameters, browser origins or redirects. Never log audio, returned
 transcripts, authorization headers or WebSocket payloads. Treat a TLS failure,
@@ -20,20 +21,20 @@ speech automatically.
 
 ## Real-time audio
 
-Use raw little-endian 16-bit mono PCM sampled at 24 kHz. Each client binary
-message is 960 bytes (20 ms). The server waits at most ten seconds for the
-first frame before opening Phonic. While muted the phone sends silence.
-The server sends binary messages of up to 960 bytes and text JSON messages
-using the [turn and timer events](talk.md). On `interrupt`, discard queued
-playback immediately. Close the socket on hang-up, background or failure.
-The service enforces a ten-minute call limit.
+Only enable admission on a single-owner service with a verified private
+`WISPR_ROOM_URL` (WSS), `WISPR_ROOM_KEY` and `WISPR_ROOM_SECRET` on the server.
+Without these settings the room endpoint returns 503. Each room uses one
+`wispr-phonic` dispatch and a 30-second microphone-only publishing ticket.
+The worker must bind `participant_identity`, enforce the Unix `deadline` in
+dispatch metadata and disconnect on departure. Android expects `wispr-agent`
+to signal `voice_ready` on `wispr.talk`. End on background, hang-up or failure.
+Request replay protection lasts for the service process lifetime.
 
 ## Operator setup
 
 1. Install the dependencies in [talk](../talk/README.md) and run one
    `python owner.py` process. It listens only on IPv4 loopback port 8092.
-   Configure separate `WISPR_APP_TOKEN`, `WISPR_BEARER_TOKEN` and
-   `PHONIC_API_KEY` values via private service configuration. The second
+   Configure separate `WISPR_APP_TOKEN` and `WISPR_BEARER_TOKEN` values via private service configuration. The second
    authenticates to the local dictation server on port 8090. The first is a
    fresh random secret shared only with the trusted proxy.
 2. Use [the proxy example](../deploy/mtls/app.caddy.example) on a dedicated

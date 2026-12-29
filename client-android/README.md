@@ -59,6 +59,4 @@ Check cancel, copy and share, mute during listening and speech, interruption, a 
 manual and timed hang-up, and leaving during capture. A fresh call must start
 without a pending timer. An unexpected disconnect should allow a retry.
 
-The default voice transport uses the same authenticated HTTPS host for a
-WebSocket. For a separate WebRTC deployment, build with
-`-PwisprLiveKit=true` and supply the optional room route in the app contract.
+Voice requires private LiveKit room admission. Dictation works independently.
