@@ -56,7 +56,8 @@ class Rooms:
             self.used.add(request_id)
             room = 'wispr-voice-' + str(uuid.uuid4())
             identity = 'device-' + str(uuid.uuid4())
-            metadata = json.dumps(dict(participant_identity=identity, deadline=int(time.time()) + 600))
+            expires_at = int(time.time()) + 600
+            metadata = json.dumps(dict(participant=identity, expires_at=expires_at))
             self.active = request_id, room
             loop = asyncio.get_running_loop()
             self.timer = loop.call_later(600, lambda: loop.create_task(self.expire(request_id)))
@@ -66,7 +67,9 @@ class Rooms:
                         name=room, max_participants=2, empty_timeout=30, departure_timeout=5,
                         agents=[api.RoomAgentDispatch(agent_name='wispr-phonic', metadata=metadata)]))
                     result = await self.backend.agent_dispatch.list_dispatch(room)
-                    if len(result) != 1 or result[0].agent_name != 'wispr-phonic' or not result[0].id:
+                    if (len(result) != 1 or result[0].agent_name != 'wispr-phonic'
+                            or not result[0].id or result[0].room != room
+                            or result[0].metadata != metadata or expires_at <= time.time()):
                         raise RuntimeError('Unconfirmed dispatch')
                 grants = api.VideoGrants(room_join=True, room=room, can_publish_data=False,
                                          can_publish_sources=['microphone'], can_subscribe=True)

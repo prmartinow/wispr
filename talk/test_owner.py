@@ -95,8 +95,13 @@ class AdmissionTests(unittest.IsolatedAsyncioTestCase):
         self.backend = MagicMock()
         self.backend.room.create_room = AsyncMock()
         self.backend.room.delete_room = AsyncMock()
-        self.backend.agent_dispatch.list_dispatch = AsyncMock(return_value=[
-            api.AgentDispatch(id='dispatch', agent_name='wispr-phonic')])
+        def dispatch(room):
+            request = self.backend.room.create_room.call_args.args[0]
+            agent = request.agents[0]
+            return [api.AgentDispatch(id='dispatch', agent_name=agent.agent_name,
+                                      room=room, metadata=agent.metadata)]
+
+        self.backend.agent_dispatch.list_dispatch = AsyncMock(side_effect=dispatch)
         self.key = secrets.token_hex(16)
         self.secret = secrets.token_hex(32)
         self.enterContext(patch.dict('os.environ', WISPR_ROOM_URL='wss://rtc.example.org',
@@ -125,7 +130,11 @@ class AdmissionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(request.name, grant['room'])
         self.assertEqual(request.name, result['room'])
         self.assertEqual(request.agents[0].agent_name, 'wispr-phonic')
-        self.assertEqual(json.loads(request.agents[0].metadata)['participant_identity'], claims['sub'])
+        ticket = json.loads(request.agents[0].metadata)
+        self.assertEqual(set(ticket), {'participant', 'expires_at'})
+        self.assertEqual(ticket['participant'], claims['sub'])
+        self.assertIs(type(ticket['expires_at']), int)
+        self.assertAlmostEqual(ticket['expires_at'], claims['exp'] + 570, delta=1)
         other = {**self.headers, 'X-Request-ID': str(uuid.uuid4())}
         self.assertEqual((await self.client.delete(self.path, headers=other)).status, 404)
         self.assertEqual((await self.client.delete(self.path, headers=self.headers)).status, 204)
@@ -134,6 +143,28 @@ class AdmissionTests(unittest.IsolatedAsyncioTestCase):
         self.backend.room.delete_room.assert_awaited_once()
 
     async def test_unconfirmed_dispatch(self):
+        self.backend.agent_dispatch.list_dispatch.side_effect = None
         self.backend.agent_dispatch.list_dispatch.return_value = []
         self.assertEqual((await self.client.post(self.path, headers=self.headers)).status, 503)
+        self.backend.room.delete_room.assert_awaited_once()
+
+    async def test_mismatched_ticket(self):
+        lookup = self.backend.agent_dispatch.list_dispatch
+        original = lookup.side_effect
+
+        def mismatch(room):
+            result = original(room)
+            result[0].metadata = result[0].metadata.replace('device-', 'other-')
+            return result
+
+        lookup.side_effect = mismatch
+        self.assertEqual((await self.client.post(self.path, headers=self.headers)).status, 503)
+        self.backend.room.delete_room.assert_awaited_once()
+
+    async def test_expired_ticket(self):
+        from unittest.mock import Mock
+        clock = Mock()
+        clock.time.side_effect = [1000, 1600]
+        with patch('rooms.time', clock):
+            self.assertEqual((await self.client.post(self.path, headers=self.headers)).status, 503)
         self.backend.room.delete_room.assert_awaited_once()

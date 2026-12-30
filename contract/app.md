@@ -25,7 +25,7 @@ Only enable admission on a single-owner service with a verified private
 `WISPR_ROOM_URL` (WSS), `WISPR_ROOM_KEY` and `WISPR_ROOM_SECRET` on the server.
 Without these settings the room endpoint returns 503. Each room uses one
 `wispr-phonic` dispatch and a 30-second microphone-only publishing ticket.
-The worker must bind `participant_identity`, enforce the Unix `deadline` in
+The worker must bind `participant`, enforce the Unix `expires_at` in
 dispatch metadata and disconnect on departure. Android expects `wispr-agent`
 to signal `voice_ready` on `wispr.talk`. End on background, hang-up or failure.
 Request replay protection lasts for the service process lifetime.
