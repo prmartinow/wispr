@@ -86,85 +86,74 @@ class OwnerTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(result.status, 413)
         self.assertFalse(self.posts)
 
-
-class AdmissionTests(unittest.IsolatedAsyncioTestCase):
-    async def asyncSetUp(self):
+    async def test_local_settings_cannot_enable_rooms(self):
         import uuid
+        with patch.dict('os.environ', WISPR_ROOM_URL='wss://rtc.example.org',
+                        WISPR_ROOM_KEY=secrets.token_hex(16), WISPR_ROOM_SECRET=secrets.token_hex(32)), \
+                patch("livekit.api.LiveKitAPI") as backend, patch("livekit.api.AccessToken") as sign:
+            client = await self.enterAsyncContext(TestClient(TestServer(owner.make_app(self.config))))
+            headers = {**self.headers, 'X-Request-ID': str(uuid.uuid4())}
+            for method in ('POST', 'DELETE'):
+                response = await client.request(method, '/v1/app/room', headers=headers)
+                self.assertEqual(response.status, 503)
+                self.assertEqual(response.headers['Cache-Control'], 'no-store')
+            backend.assert_not_called()
+            sign.assert_not_called()
+            self.assertFalse(self.posts)
+
+
+class BindingTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        import time
+        import json
         from unittest.mock import AsyncMock, MagicMock
         from livekit import api
+        from rooms import Binding
+        self.binding = Binding('wispr-voice-original', 'dispatch', 'device', int(time.time()) + 600)
+        self.dispatch = api.AgentDispatch(id='dispatch', room=self.binding.room, agent_name='wispr-phonic',
+                                          metadata=json.dumps(dict(participant='device', expires_at=self.binding.expires_at)))
         self.backend = MagicMock()
-        self.backend.room.create_room = AsyncMock()
-        self.backend.room.delete_room = AsyncMock()
-        def dispatch(room):
-            request = self.backend.room.create_room.call_args.args[0]
-            agent = request.agents[0]
-            return [api.AgentDispatch(id='dispatch', agent_name=agent.agent_name,
-                                      room=room, metadata=agent.metadata)]
+        self.lookup = self.backend.agent_dispatch.list_dispatch = AsyncMock(return_value=[self.dispatch])
+        self.delete = self.backend.room.delete_room = AsyncMock()
 
-        self.backend.agent_dispatch.list_dispatch = AsyncMock(side_effect=dispatch)
-        self.key = secrets.token_hex(16)
-        self.secret = secrets.token_hex(32)
-        self.enterContext(patch.dict('os.environ', WISPR_ROOM_URL='wss://rtc.example.org',
-                                     WISPR_ROOM_KEY=self.key, WISPR_ROOM_SECRET=self.secret))
-        service = self.enterContext(patch('livekit.api.LiveKitAPI'))
-        service.return_value.__aenter__.return_value = self.backend
-        config = owner.Config(secrets.token_hex(16), secrets.token_hex(16))
-        self.headers = {'Authorization': 'Bearer ' + config.app_token, 'X-Request-ID': str(uuid.uuid4())}
-        self.client = await self.enterAsyncContext(TestClient(TestServer(owner.make_app(config))))
-        self.path = '/v1/app/room'
+    def check_cleanup(self):
+        self.delete.assert_awaited_once()
+        self.assertEqual(self.delete.await_args.args[0].room, self.binding.room)
 
-    async def test_private_grant_and_teardown(self):
-        import jwt
-        import json
-        import uuid
-        response = await self.client.post(self.path, headers=self.headers)
-        self.assertEqual(response.status, 200)
-        result = await response.json()
-        self.assertEqual(set(result), {'url', 'room', 'token'})
-        claims = jwt.decode(result['token'], self.secret, algorithms=['HS256'], issuer=self.key)
-        grant = claims['video']
-        self.assertEqual(grant['canPublishSources'], ['microphone'])
-        self.assertFalse(grant['canPublishData'])
-        self.assertTrue(grant['canSubscribe'])
-        request = self.backend.room.create_room.call_args.args[0]
-        self.assertEqual(request.name, grant['room'])
-        self.assertEqual(request.name, result['room'])
-        self.assertEqual(request.agents[0].agent_name, 'wispr-phonic')
-        ticket = json.loads(request.agents[0].metadata)
-        self.assertEqual(set(ticket), {'participant', 'expires_at'})
-        self.assertEqual(ticket['participant'], claims['sub'])
-        self.assertIs(type(ticket['expires_at']), int)
-        self.assertAlmostEqual(ticket['expires_at'], claims['exp'] + 570, delta=1)
-        other = {**self.headers, 'X-Request-ID': str(uuid.uuid4())}
-        self.assertEqual((await self.client.delete(self.path, headers=other)).status, 404)
-        self.assertEqual((await self.client.delete(self.path, headers=self.headers)).status, 204)
-        self.assertEqual((await self.client.post(self.path, headers=self.headers)).status, 409)
-        self.backend.room.create_room.assert_awaited_once()
-        self.backend.room.delete_room.assert_awaited_once()
+    async def reject(self):
+        with self.assertRaises(ValueError):
+            async with self.binding.confirmed(self.backend):
+                self.fail('unexpected admission')
+        self.check_cleanup()
 
-    async def test_unconfirmed_dispatch(self):
-        self.backend.agent_dispatch.list_dispatch.side_effect = None
-        self.backend.agent_dispatch.list_dispatch.return_value = []
-        self.assertEqual((await self.client.post(self.path, headers=self.headers)).status, 503)
-        self.backend.room.delete_room.assert_awaited_once()
+    async def test_teardown(self):
+        async with self.binding.confirmed(self.backend):
+            self.delete.assert_not_awaited()
+        self.check_cleanup()
 
-    async def test_mismatched_ticket(self):
-        lookup = self.backend.agent_dispatch.list_dispatch
-        original = lookup.side_effect
+    async def test_copied_metadata(self):
+        self.dispatch.room = 'wispr-voice-other'
+        await self.reject()
 
-        def mismatch(room):
-            result = original(room)
-            result[0].metadata = result[0].metadata.replace('device-', 'other-')
-            return result
+    async def test_replaced_dispatch(self):
+        self.dispatch.id = 'other'
+        await self.reject()
 
-        lookup.side_effect = mismatch
-        self.assertEqual((await self.client.post(self.path, headers=self.headers)).status, 503)
-        self.backend.room.delete_room.assert_awaited_once()
+    async def test_wrong_identity(self):
+        self.dispatch.metadata = self.dispatch.metadata.replace('device', 'other')
+        await self.reject()
 
-    async def test_expired_ticket(self):
-        from unittest.mock import Mock
-        clock = Mock()
-        clock.time.side_effect = [1000, 1600]
-        with patch('rooms.time', clock):
-            self.assertEqual((await self.client.post(self.path, headers=self.headers)).status, 503)
-        self.backend.room.delete_room.assert_awaited_once()
+    async def test_duplicate(self):
+        self.lookup.return_value = [self.dispatch, self.dispatch]
+        await self.reject()
+
+    async def test_expired(self):
+        with patch('rooms.time.time', return_value=self.binding.expires_at):
+            await self.reject()
+
+    async def test_cleanup_failure_propagates(self):
+        self.delete.side_effect = TimeoutError
+        with self.assertRaises(TimeoutError):
+            async with self.binding.confirmed(self.backend):
+                pass
+        self.check_cleanup()

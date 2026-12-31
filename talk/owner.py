@@ -98,36 +98,10 @@ def make_app(config: Config) -> web.Application:
         return socket
 
     async def room(request):
-        if rooms is not None:
-            try:
-                return await rooms.handle(request)
-            except web.HTTPException:
-                raise
-            except Exception:
-                pass
+        # No protected issuer is available. Never use local signing credentials.
         raise web.HTTPServiceUnavailable(headers={"Cache-Control": "no-store"})
 
-    rooms = None
-
-    async def admission(app):
-        nonlocal rooms
-        url = os.getenv("WISPR_ROOM_URL")
-        key = os.getenv("WISPR_ROOM_KEY")
-        secret = os.getenv("WISPR_ROOM_SECRET")
-        if not (url and key and secret):
-            yield
-            return
-        from rooms import Rooms
-        from livekit import api
-        async with api.LiveKitAPI(url, key, secret) as backend:
-            rooms = Rooms(url, key, secret, backend)
-            try:
-                yield
-            finally:
-                await rooms.close()
-
     app = web.Application(middlewares=[authorize], client_max_size=MAX_UPLOAD)
-    app.cleanup_ctx.append(admission)
     app.router.add_delete("/v1/app/room", room)
     app.router.add_get("/v1/app/ready", ready, allow_head=False)
     app.router.add_get("/v1/app/voice", voice, allow_head=False)

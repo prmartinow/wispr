@@ -21,14 +21,16 @@ speech automatically.
 
 ## Real-time audio
 
-Only enable admission on a single-owner service with a verified private
-`WISPR_ROOM_URL` (WSS), `WISPR_ROOM_KEY` and `WISPR_ROOM_SECRET` on the server.
-Without these settings the room endpoint returns 503. Each room uses one
-`wispr-phonic` dispatch and a 30-second microphone-only publishing ticket.
-The worker must bind `participant`, enforce the Unix `expires_at` in
-dispatch metadata and disconnect on departure. Android expects `wispr-agent`
-to signal `voice_ready` on `wispr.talk`. End on background, hang-up or failure.
-Request replay protection lasts for the service process lifetime.
+Authenticated room POST and DELETE return 503 with no fallback. Local signing
+settings cannot enable admission. No protected issuer is integrated.
+
+Before enabling voice, require a protected authority that authenticates the
+caller and binds the exact room, dispatch ID, participant and original Unix
+expiry (at most 600 seconds). Never derive that binding from dispatch metadata.
+Require one `wispr-phonic` dispatch, durable replay protection and withdrawal,
+and a 30-second microphone-only join token without data publishing. The worker
+must independently check the binding and disconnect on departure. Android
+expects `wispr-agent` to signal `voice_ready` on `wispr.talk`.
 
 ## Operator setup
 
