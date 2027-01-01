@@ -22,7 +22,38 @@ speech automatically.
 ## Real-time audio
 
 Authenticated room POST and DELETE return 503 with no fallback. Local signing
-settings cannot enable admission. No protected issuer is integrated.
+settings cannot enable admission. Only offline tests inject a protected issuer
+client into the app. There is no runtime switch.
+
+### Offline issuer contract
+
+Use one verified device per dedicated app bearer. The proxy must replace the
+bearer and retain exactly one canonical lowercase UUIDv4 `X-Request-ID`.
+The gateway binds that ID to the authenticated credential before sending
+anything. A caller cannot supply an upstream key or select a room. Sharing
+the bearer across devices would collapse ownership. Drain rooms before
+rotating it.
+
+The client sends empty POST and DELETE requests to `/room` at a fixed private
+IP over TLS 1.3, using the same UUID as `Idempotency-Key`. It requires the
+issuer certificate pin and matching IP subject alternative name. Give it only
+the gateway TLS identity. The worker identity and room signer stay separate.
+Only a no-store JSON response with exactly the configured WSS origin, a
+`wispr-voice-` UUIDv4 room and a compact participant token is returned.
+The gateway treats the token as opaque. The issuer and worker enforce its
+permissions and dispatch binding.
+
+Maintain one private, durable SQLite file for the gateway, separate from the
+issuer. Create it once. Preserve all IDs on restart and rollback. Never
+restore older snapshots over spent rows. Missing or locked state disables
+voice. An existing ID cannot open a second room. An interrupted or malformed
+creation triggers withdrawal by that ID. Startup and graceful shutdown also
+withdraw unfinished rooms. Only a confirmed 204 closes a withdrawal.
+An unconfirmed withdrawal blocks new rooms across restart and requires
+issuer-side reconciliation before release. Never retry a creation to resolve
+uncertainty. Dictation has its own credential and remains independent.
+
+### Release requirements
 
 Before enabling voice, require a protected authority that authenticates the
 caller and binds the exact room, dispatch ID, participant and original Unix

@@ -69,7 +69,7 @@ async def transcribe(audio, token):
         raise web.HTTPBadGateway() from None
 
 
-def make_app(config: Config) -> web.Application:
+def make_app(config: Config, *, offline_rooms=None) -> web.Application:
     expected = f"Bearer {config.app_token}".encode()
 
     @web.middleware
@@ -98,10 +98,14 @@ def make_app(config: Config) -> web.Application:
         return socket
 
     async def room(request):
-        # No protected issuer is available. Never use local signing credentials.
+        # Only the offline harness injects a client. No production configuration switch.
+        if offline_rooms is not None:
+            return await offline_rooms.handle(request, config.app_token)
         raise web.HTTPServiceUnavailable(headers={"Cache-Control": "no-store"})
 
     app = web.Application(middlewares=[authorize], client_max_size=MAX_UPLOAD)
+    if offline_rooms is not None:
+        app.cleanup_ctx.append(offline_rooms.lifecycle)
     app.router.add_delete("/v1/app/room", room)
     app.router.add_get("/v1/app/ready", ready, allow_head=False)
     app.router.add_get("/v1/app/voice", voice, allow_head=False)
